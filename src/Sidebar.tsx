@@ -3,56 +3,46 @@ import { useState } from "react";
 import clsx from "clsx";
 
 type Props = {
-  collapsed: boolean;
-  onToggleCollapse: () => void;
   onClose: () => void;
 };
 
-export default function Sidebar({ collapsed, onToggleCollapse, onClose }: Props) {
-  const [openEdu, setOpenEdu] = useState(true);
+export default function Sidebar({ onClose }: Props) {
+  const [openEdu, setOpenEdu] = useState(false);
 
   const linkBase =
-    "flex items-center gap-2 px-3 py-2 rounded-md hover:bg-zinc-800/60 active:bg-zinc-800/60 transition text-zinc-200";
+    "flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.10] transition text-sm";
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    clsx(linkBase, isActive && "bg-zinc-800 text-zinc-50");
+    clsx(linkBase, isActive && "bg-white/[0.10]");
 
   return (
-    <aside className="h-full w-full">
-      <div className="h-16 flex items-center gap-2 px-3 border-b border-zinc-800">
-        <div className="w-2.5 h-2.5 rounded-full bg-red-400" />
-        {!collapsed && <span className="text-sm opacity-80">Menu</span>}
+    <aside className="h-full w-full flex flex-col">
+      <div className="h-14 flex items-center gap-2 px-4 border-b border-white/10">
+        <div className="text-sm font-semibold tracking-wide">MedEDU</div>
 
-        <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            className="hidden lg:inline-flex px-2 py-1 rounded-md hover:bg-zinc-800/60 active:bg-zinc-800/60 text-zinc-300 hover:text-zinc-50"
-            aria-label="Toggle collapse"
-            title="Collapse"
-          >
-            {collapsed ? "▸" : "◂"}
-          </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="lg:hidden px-2 py-1 rounded-md hover:bg-zinc-800/60 active:bg-zinc-800/60 text-zinc-300 hover:text-zinc-50"
-            aria-label="Close"
-          >
-            ✕
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="ml-auto inline-flex items-center justify-center h-9 w-9 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.10] transition"
+          aria-label="Close"
+        >
+          ✕
+        </button>
       </div>
 
-      <nav className="p-2 text-sm space-y-1 overflow-y-auto h-[calc(100%-64px)]">
+      <nav className="p-3 space-y-1 overflow-y-auto flex-1">
+        <NavLink to="/about" className={linkClass} onClick={onClose}>
+          <span className="opacity-80"></span>
+          <span>Home</span>
+        </NavLink>
+
         <NavLink to="/user" className={linkClass} onClick={onClose}>
-          <span aria-hidden>👤</span>
-          {!collapsed && <span>User</span>}
+          <span className="opacity-80"></span>
+          <span>User</span>
         </NavLink>
 
         <NavLink to="/viewer" className={linkClass} onClick={onClose}>
-          <span aria-hidden>🧩</span>
-          {!collapsed && <span>Viewer</span>}
+          <span className="opacity-80"></span>
+          <span>Viewer</span>
         </NavLink>
 
         <button
@@ -61,23 +51,20 @@ export default function Sidebar({ collapsed, onToggleCollapse, onClose }: Props)
           onClick={() => setOpenEdu((v) => !v)}
           aria-expanded={openEdu}
         >
-          <span className="flex items-center gap-2">
-            <span aria-hidden>🎓</span>
-            {!collapsed && <span>Education</span>}
+          <span className="flex items-center gap-3">
+            <span className="opacity-80"></span>
+            <span>Education</span>
           </span>
-          {!collapsed && <span className="opacity-60">{openEdu ? "▾" : "▸"}</span>}
+          <span className="opacity-60">{openEdu ? "▾" : "▸"}</span>
         </button>
 
-        {openEdu && !collapsed && (
-          <div className="ml-6 space-y-1">
-            <NavLink to="/edu" className={linkClass} onClick={onClose}>
-              Overview
+        {openEdu && (
+          <div className="ml-8 space-y-1">
+            <NavLink to="/education/learning" className={linkClass} onClick={onClose}>
+              Learning
             </NavLink>
-            <NavLink to="/edu/lessons" className={linkClass} onClick={onClose}>
-              Lessons
-            </NavLink>
-            <NavLink to="/edu/quizzes" className={linkClass} onClick={onClose}>
-              Quizzes
+            <NavLink to="/education/testing" className={linkClass} onClick={onClose}>
+              Testing
             </NavLink>
           </div>
         )}

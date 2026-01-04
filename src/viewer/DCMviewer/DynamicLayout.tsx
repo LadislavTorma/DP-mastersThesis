@@ -25,7 +25,7 @@ const DynamicLayout: React.FC<DynamicLayoutProps> = ({
   }, [viewports, renderingEngineId]);
 
   return (
-    <div className="grid">
+    <div className="viewerGrid">
       {viewports.map((item) => {
         const itemStyle: React.CSSProperties = {
           gridColumn: `${item.x + 1} / span ${item.w}`,

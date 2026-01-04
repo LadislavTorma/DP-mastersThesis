@@ -12,6 +12,7 @@
   "dependencies": {
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "clsx": "^2.1.1",
     "@cornerstonejs/core": "*",
     "@cornerstonejs/dicom-image-loader": "*",
     "@cornerstonejs/nifti-volume-loader": "*",
@@ -42,9 +43,10 @@
     "typescript-eslint": "^8.46.4",
     "vite": "^7.2.4",
     "@originjs/vite-plugin-commonjs": "*",
-    "autoprefixer": "*",
-    "postcss": "*",
-    "tailwindcss": "*"
+    "tailwindcss": "^4.0.0",
+    "@tailwindcss/postcss": "^4.0.0",
+    "postcss": "^8.4.0",
+    "autoprefixer": "^10.4.0"
   }
 
 

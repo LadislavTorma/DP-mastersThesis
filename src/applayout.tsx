@@ -4,8 +4,7 @@ import clsx from "clsx";
 import Sidebar from "./Sidebar";
 
 export default function AppLayout() {
-  const [open, setOpen] = useState(false);        // drawer open, mobil aj PC
-  const [collapsed, setCollapsed] = useState(false); // icon-only sidebar na PC
+  const [open, setOpen] = useState(false);
   const location = useLocation();
 
   useEffect(() => {
@@ -20,61 +19,53 @@ export default function AppLayout() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Cornerstone refresh when layout changes
+  useEffect(() => {
+    const t = window.setTimeout(() => window.dispatchEvent(new Event("resize")), 80);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
   return (
-    <div className="h-screen w-full bg-zinc-950 text-zinc-50 flex overflow-hidden">
-      {/* Overlay */}
+    <div className="h-screen w-full bg-zinc-950 text-red-50 flex overflow-hidden">
+      {/* Overlay (desktop + mobile) */}
       <button
         type="button"
         aria-label="Close menu overlay"
         onClick={() => setOpen(false)}
         className={clsx(
-          "fixed inset-0 z-40 bg-black/50 transition-opacity lg:hidden",
+          "fixed inset-0 z-40 bg-black/55 transition-opacity",
           open ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
         )}
       />
 
-      {/* Sidebar wrapper */}
+      {/* Drawer sidebar (desktop + mobile) */}
       <div
         className={clsx(
-          "fixed z-50 inset-y-0 left-0 border-r border-zinc-800 bg-zinc-950",
-          "transform transition-transform duration-200 lg:static lg:translate-x-0",
-          open ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
-          collapsed ? "w-14" : "w-64"
+          "fixed z-50 inset-y-0 left-0 w-72 max-w-[85vw] border-r border-white/10 bg-zinc-950",
+          "transform transition-transform duration-200",
+          open ? "translate-x-0" : "-translate-x-full"
         )}
       >
-        <Sidebar
-          collapsed={collapsed}
-          onToggleCollapse={() => setCollapsed((v) => !v)}
-          onClose={() => setOpen(false)}
-        />
+        <Sidebar onClose={() => setOpen(false)} />
       </div>
 
       {/* Main */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-        {/* Header like the template */}
-        <header className="sticky top-0 z-10 h-16 shrink-0 flex items-center gap-2 px-4 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur supports-[backdrop-filter]:bg-zinc-950/80">
+        <header className="h-14 shrink-0 flex items-center gap-3 px-4 border-b border-white/10 bg-zinc-950/80 backdrop-blur">
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="lg:hidden px-3 py-2 rounded-xl hover:bg-zinc-800/60 active:bg-zinc-800/60 text-zinc-300 hover:text-zinc-50"
+            className="inline-flex items-center justify-center h-10 w-10 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.10] transition"
             aria-label="Open menu"
           >
             ☰
           </button>
 
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-red-400" />
-            <span className="text-lg">AnatomIQ</span>
-          </div>
-
-          <div className="ml-auto flex items-center gap-2">
-            {/* sem si neskôr dáš viewer akcie, zatiaľ nech prázdne */}
-          </div>
+          <div className="text-lg font-semibold">MedEDU</div>
         </header>
 
-        {/* Content. Dôležité pre Cornerstone: min-h-0 a overflow-hidden */}
-        <main className="flex-1 min-h-0 overflow-hidden">
-          <div className="h-full min-h-0 p-4">
+        <main className="flex-1 min-h-0 overflow-hidden p-6">
+          <div className="h-full min-h-0">
             <Outlet />
           </div>
         </main>

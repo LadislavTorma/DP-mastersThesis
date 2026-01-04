@@ -1,17 +1,56 @@
+// React Router komponenty:
+// - Routes/Route definujú routing tabuľku
+// - Navigate slúži na presmerovanie (redirect)
 import { Routes, Route, Navigate } from "react-router-dom";
-import AppLayout from "./applayout";
+
+// Layout pre aplikáciu (typicky obsahuje Sidebar + Outlet pre obsah)
+import AppLayout from "./AppLayout";
+
+// Stránka/view pre DICOM viewer
 import ViewerPage from "./viewerPage";
+import AboutPage from "./AboutPage";
+
+function Placeholder({ title }: { title: string }) {
+  // Jednoduchý „placeholder“ komponent pre stránky, ktoré ešte nie sú implementované.
+  // Používame ho, aby routing a navigácia fungovali aj počas vývoja.
+  return (
+    <div className="h-full min-h-0 rounded-2xl border border-white/10 bg-white/[0.04] p-6">
+      <div className="text-xl font-semibold">{title}</div>
+      <div className="mt-2 text-sm opacity-70">Placeholder</div>
+    </div>
+  );
+}
 
 export default function AppRoutes() {
+  // Centrálna definícia všetkých route-ov aplikácie.
+  // Všetky vnorené route-y sú obalené AppLayoutom, aby mali jednotný layout.
   return (
     <Routes>
+      {/* Route bez path = "layout route"; jeho element sa renderuje vždy a vnútri používa <Outlet /> */}
       <Route element={<AppLayout />}>
-        <Route path="/" element={<Navigate to="/viewer" replace />} />
+        {/* Predvolená domovská URL presmeruje na viewer */}
+        <Route path="/" element={<Navigate to="/about" replace />} />
+
+        {/* Základné stránky */}
+        <Route path="/about" element={<AboutPage />} />
+        <Route path="/user" element={<Placeholder title="User" />} />
         <Route path="/viewer" element={<ViewerPage />} />
-        <Route path="/user" element={<div className="text-zinc-300">User</div>} />
-        <Route path="/edu" element={<div className="text-zinc-300">Education</div>} />
-        <Route path="/edu/lessons" element={<div className="text-zinc-300">Lessons</div>} />
-        <Route path="/edu/quizzes" element={<div className="text-zinc-300">Quizzes</div>} />
+
+        {/* /education je „sekcia“; po otvorení presmerujeme na default podstránku */}
+        <Route path="/education" element={<Navigate to="/education/learning" replace />} />
+
+        {/* Podstránky sekcie Education */}
+        <Route
+          path="/education/learning"
+          element={<Placeholder title="Education. Learning" />}
+        />
+        <Route
+          path="/education/testing"
+          element={<Placeholder title="Education. Testing" />}
+        />
+
+        {/* Catch-all: všetko ostatné spadne do "Not found" */}
+        <Route path="*" element={<Placeholder title="Not found" />} />
       </Route>
     </Routes>
   );
