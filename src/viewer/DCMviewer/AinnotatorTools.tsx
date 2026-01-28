@@ -81,7 +81,13 @@ export const volumeViewportTools: Tool[] = [
     label: "Mpr Lines",
     tooltype: "active",
     options: {
-      bindings: [{ mouseButton: MouseBindings.Primary }],
+      // Nechávame Primary pre Brush; MPR lines ovládanie dáme na Shift+Primary.
+      bindings: [
+        {
+          mouseButton: MouseBindings.Primary,
+          modifierKey: KeyboardBindings.Shift,
+        },
+      ],
       viewportIndicators: true,
       viewportIndicatorsConfig: {
         circleRadius: 5,
@@ -113,6 +119,29 @@ export const volumeViewportTools: Tool[] = [
 
         return colorsByOrientation[orientationKey] ?? "black";
       },
+    },
+  },
+  {
+    key: "SphereBrush",
+    label: "Brush",
+    parentTool: "Brush",
+    tooltype: "active",
+    options: {
+      bindings: [{ mouseButton: MouseBindings.Primary }],
+      activeStrategy: "FILL_INSIDE_CIRCLE",
+    },
+  },
+  {
+    key: "Eraser",
+    label: "Eraser",
+    tooltype: "active",
+    options: {
+      bindings: [
+        {
+          mouseButton: MouseBindings.Primary,
+          modifierKey: KeyboardBindings.Alt,
+        },
+      ],
     },
   },
 ];

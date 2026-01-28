@@ -54,7 +54,9 @@ export type ToolKey =
     | "VolumeRotateMouseWheel"
     | "WindowLevelRegion"
     | "WindowLevel"
+    | "SphereBrush"
     | "Zoom";
+
 
 export type ParentToolKey = "Brush";
 

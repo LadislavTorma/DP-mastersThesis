@@ -8,7 +8,8 @@ import {
   volumeLoader,
 } from "@cornerstonejs/core";
 import type { Types } from "@cornerstonejs/core";
-import { ToolGroupManager, utilities } from "@cornerstonejs/tools";
+import { ToolGroupManager, utilities, segmentation } from "@cornerstonejs/tools";
+import { Enums as csToolsEnums } from "@cornerstonejs/tools";
 import { scrollVolume } from "@cornerstonejs/core/utilities/scroll";
 
 import { ViewportOverlay } from "./ViewportOverlay";
@@ -62,6 +63,49 @@ export default function Viewport({
       await volume.load();
 
       await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId]);
+
+      // Segmentation (labelmap) pre Brush/Eraser: vytvoríme derived labelmap volume + zaregistrujeme
+      // segmentation do state a pridáme reprezentáciu do viewportu.
+      try {
+        const segmentationId = `seg_${String(volumeId).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+        const existing = segmentation.state.getSegmentation(segmentationId);
+        if (!existing) {
+          // Nepoužívame createLabelmapVolumeForViewport (je "VolumeViewport"-only a padá na ORTHOGRAPHIC).
+          // Namiesto toho vytvoríme derived labelmap volume priamo z referenčného volumeId.
+          try {
+            const maybePromise = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
+              volumeId: segmentationId,
+            });
+            await Promise.resolve(maybePromise as any);
+          } catch {
+            // Ak už existuje v cache, pokračujeme ďalej.
+          }
+
+          segmentation.addSegmentations(
+            [
+              {
+                segmentationId,
+                representation: {
+                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
+                  data: { volumeId: segmentationId },
+                },
+              },
+            ],
+            true
+          );
+        }
+
+        const reps = segmentation.state.getSegmentationRepresentations(viewportId, {
+          segmentationId,
+        });
+
+        if (!reps || reps.length === 0) {
+          segmentation.addLabelmapRepresentationToViewport(viewportId, [{ segmentationId }]);
+        }
+      } catch (e) {
+        console.warn("Segmentation init failed", e);
+      }
 
       if (presetId) setPreset(presetId, renderingEngineId);
 

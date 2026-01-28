@@ -9,6 +9,11 @@ import AppLayout from "./AppLayout";
 // Stránka/view pre DICOM viewer
 import ViewerPage from "./viewerPage";
 import AboutPage from "./AboutPage";
+import TestingPage from "./TestingPage";
+import TestingMeasuringPage from "./education/TestingMeasuringPage";
+import TestingSegmentationPage from "./education/TestingSegmentationPage";
+import TestingTbd1Page from "./education/TestingTbd1Page";
+import TestingTbd2Page from "./education/TestingTbd2Page";
 
 function Placeholder({ title }: { title: string }) {
   // Jednoduchý „placeholder“ komponent pre stránky, ktoré ešte nie sú implementované.
@@ -46,7 +51,24 @@ export default function AppRoutes() {
         />
         <Route
           path="/education/testing"
-          element={<Placeholder title="Education. Testing" />}
+          element={<TestingPage />}
+        />
+
+        <Route
+          path="/education/testing/measuring"
+          element={<TestingMeasuringPage />}
+        />
+        <Route
+          path="/education/testing/segmentation"
+          element={<TestingSegmentationPage />}
+        />
+        <Route
+          path="/education/testing/tbd-1"
+          element={<TestingTbd1Page />}
+        />
+        <Route
+          path="/education/testing/tbd-2"
+          element={<TestingTbd2Page />}
         />
 
         {/* Catch-all: všetko ostatné spadne do "Not found" */}

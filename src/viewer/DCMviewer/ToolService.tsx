@@ -39,7 +39,11 @@ export function createToolGroup({ toolGroupId, tools }: ToolGroupInit, volumeId:
 export function activateTool(toolGroupId: string, toolKey: string) {
   const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
   if (!toolGroup) return;
-  toolGroup.setActivePrimaryTool(toolKey);
+  try {
+    toolGroup.setActivePrimaryTool(toolKey);
+  } catch {
+    // Tool nemusí existovať v tomto toolGroup-e (napr. Brush v STACK toolgroup).
+  }
 }
 
 export function deactivateTool(toolGroupId: string, toolKey: string) {
@@ -53,7 +57,11 @@ export function deactivateTool(toolGroupId: string, toolKey: string) {
     toolGroup.setActivePrimaryTool(prev);
   }
 
-  toolGroup.setToolPassive(toolKey);
+  try {
+    toolGroup.setToolPassive(toolKey);
+  } catch {
+    // ignore
+  }
 }
 
 export function isToolActive(toolGroupId: string, toolKey: string): boolean {

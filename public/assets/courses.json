@@ -1,0 +1,134 @@
+[
+  {
+    "id": 1,
+    "image": "brain1.png",
+    "title": "Brain tumor segmentation",
+    "description": "This beginner-level course introduces the fundamentals of brain anatomy and the principles of magnetic resonance imaging (MRI) with a focus on brain tumor identification and classification.",
+    "lessons": [
+      {
+        "id": 1,
+        "groundTruthBounds": [],
+        "title": "Introduction",
+        "duration": "7 min",
+        "description": "This lesson provides an introduction into the tool, enabling students to try different functionalities. Student is able to examine 3D image of human brain from various angles. Also don't forget to try out the brush tool."
+      },
+      {
+        "id": 2,
+        "groundTruthBounds": [
+          [130, 164], [121, 152], [48, 91]
+        ],
+        "title": "Exercise Two",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      },
+      {
+        "id": 3,
+        "groundTruthBounds": [
+          [138,185],[131,184],[88,126]
+        ],
+        "title": "Exercise Three",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "image": "brain4.png",
+    "title": "Beginner brain tumor segmentation",
+    "description": "This beginner-level course introduces the fundamentals of brain anatomy and the principles of magnetic resonance imaging (MRI) with a focus on brain tumor identification and classification.",
+    "lessons": [
+      {
+        "id": 1,
+        "groundTruthBounds": [],
+        "title": "Introduction",
+        "duration": "7 min",
+        "description": "This lesson provides an introduction into the tool, enabling students to try different functionalities. Student is able to examine 3D image of human brain from various angles. Also don't forget to try out the brush tool."
+      },
+      {
+        "id": 2,
+        "groundTruthBounds": [
+          [130, 164], [121, 152], [48, 91]
+        ],
+        "title": "Exercise Two",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      },
+      {
+        "id": 3,
+        "groundTruthBounds": [
+          [138,185],[131,184],[88,126]
+        ],
+        "title": "Exercise Three",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "image": "brain6.png",
+    "title": "Advanced brain tumor segmentation",
+    "description": "This beginner-level course introduces the fundamentals of brain anatomy and the principles of magnetic resonance imaging (MRI) with a focus on brain tumor identification and classification.",
+    "lessons": [
+      {
+        "id": 1,
+        "groundTruthBounds": [],
+        "title": "Introduction",
+        "duration": "7 min",
+        "description": "This lesson provides an introduction into the tool, enabling students to try different functionalities. Student is able to examine 3D image of human brain from various angles. Also don't forget to try out the brush tool."
+      },
+      {
+        "id": 2,
+        "groundTruthBounds": [
+          [130, 164], [121, 152], [48, 91]
+        ],
+        "title": "Exercise Two",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      },
+      {
+        "id": 3,
+        "groundTruthBounds": [
+          [138,185],[131,184],[88,126]
+        ],
+        "title": "Exercise Three",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      }
+    ]
+  },
+  {
+    "id": 4,
+    "image": "brain3.png",
+    "title": "Expert brain tumor segmentation",
+    "description": "This beginner-level course introduces the fundamentals of brain anatomy and the principles of magnetic resonance imaging (MRI) with a focus on brain tumor identification and classification.",
+    "lessons": [
+      {
+        "id": 1,
+        "groundTruthBounds": [],
+        "title": "Introduction",
+        "duration": "7 min",
+        "description": "This lesson provides an introduction into the tool, enabling students to try different functionalities. Student is able to examine 3D image of human brain from various angles. Also don't forget to try out the brush tool."
+      },
+      {
+        "id": 2,
+        "groundTruthBounds": [
+          [130, 164], [121, 152], [48, 91]
+        ],
+        "title": "Exercise Two",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      },
+      {
+        "id": 3,
+        "groundTruthBounds": [
+          [138,185],[131,184],[88,126]
+        ],
+        "title": "Exercise Three",
+        "duration": "8 min",
+        "description": "In this exercise, the student will have the task to correctly select tumor in the 3D image with the brush tool. Student can check his accuracy by clicking on the 'Evaluate segmentation' button."
+      }
+    ]
+  }
+]

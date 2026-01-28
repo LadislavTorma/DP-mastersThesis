@@ -6,6 +6,10 @@ import { defaultToolGroups } from "./viewer/DCMviewer/DefaultToolGroups";
 import { mprGridLayout } from "./viewer/DCMviewer/mprGridLayout";
 import { stackLayout } from "./viewer/DCMviewer/stackLayout";
 import { mpr3dPrimaryLayout } from "./viewer/DCMviewer/mpr3dPrimaryLayout";
+import { mpr3Layout } from "./viewer/DCMviewer/mpr3Layout";
+import { volume3dLayout } from "./viewer/DCMviewer/volume3dLayout";
+import { stackMprLayout } from "./viewer/DCMviewer/stackMprLayout";
+import { Toolbar } from "./viewer/DCMviewer/Toolbar";
 import {
   buildSeriesIndex,
   pickDefaultSeries,
@@ -20,7 +24,7 @@ const RENDERING_ENGINE_ID = "myRenderingEngine";
 const VOLUME_ID = "cornerstoneStreamingImageVolume:myVolume";
 
 // Prepínač layoutu (stack vs. MPR vs. 3D).
-type LayoutKey = "stack" | "mpr2x2" | "mpr3d";
+type LayoutKey = "stack" | "mpr2x2" | "mpr3d" | "mpr3" | "3d" | "stackMpr";
 
 // UI „tokeny“ – aby sme nemali tie isté Tailwind classy rozhádzané po JSX.
 const card =
@@ -56,11 +60,20 @@ export default function ViewerPage() {
   const viewports = useMemo(() => {
     if (layoutKey === "mpr3d") return mpr3dPrimaryLayout;
     if (layoutKey === "mpr2x2") return mprGridLayout;
+    if (layoutKey === "mpr3") return mpr3Layout;
+    if (layoutKey === "3d") return volume3dLayout;
+    if (layoutKey === "stackMpr") return stackMprLayout;
     return stackLayout;
   }, [layoutKey]);
 
   // Stack layout nepoužíva volumeId; MPR/3D ho potrebuje.
   const volumeIdToUse = layoutKey === "stack" ? undefined : VOLUME_ID;
+
+  const toolbarToolGroupId = useMemo(() => {
+    if (layoutKey === "stack") return defaultToolGroups.stackToolGroup.toolGroupId;
+    if (layoutKey === "3d") return defaultToolGroups.volume3dToolGroup.toolGroupId;
+    return defaultToolGroups.volumeToolGroup.toolGroupId;
+  }, [layoutKey]);
 
   // Tool groupy (Cornerstone Tools) vytvoríme až keď máme imageIds.
   // Tieto tool groupy potom používajú jednotlivé viewporty podľa toolGroupId v layoute.
@@ -182,6 +195,34 @@ export default function ViewerPage() {
 
           <button
             type="button"
+            onClick={() => setLayoutKey("stackMpr")}
+            disabled={!imageIds.length || !canMpr}
+            title={
+              !canMpr
+                ? "Pre MPR potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP."
+                : ""
+            }
+            className={btn}
+          >
+            Stack + MPR
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLayoutKey("mpr3")}
+            disabled={!imageIds.length || !canMpr}
+            title={
+              !canMpr
+                ? "Pre MPR potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP."
+                : ""
+            }
+            className={btn}
+          >
+            MPR 3
+          </button>
+
+          <button
+            type="button"
             onClick={() => setLayoutKey("mpr2x2")}
             disabled={!imageIds.length || !canMpr}
             title={
@@ -207,6 +248,20 @@ export default function ViewerPage() {
           >
             3D + MPR
           </button>
+
+          <button
+            type="button"
+            onClick={() => setLayoutKey("3d")}
+            disabled={!imageIds.length || !canMpr}
+            title={
+              !canMpr
+                ? "Pre 3D potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP."
+                : ""
+            }
+            className={btn}
+          >
+            3D
+          </button>
         </div>
       </div>
 
@@ -217,19 +272,27 @@ export default function ViewerPage() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0">
-        {imageIds.length ? (
-          /* Samotný viewer (layout viewportov + Cornerstone rendering) */
-          <DynamicLayout
-            viewports={viewports}
-            renderingEngineId={RENDERING_ENGINE_ID}
-            imageIds={imageIds}
-            volumeId={volumeIdToUse}
-            showCineButtons={selectedSeries?.showCine}
-          />
-        ) : (
-          /* Empty state – kým používateľ nenahrá dáta */
-          <div className={card + " p-6 text-sm opacity-80"}>Vyber DICOM súbory.</div>
+      <div className="flex-1 min-h-0 flex gap-3">
+        <div className="flex-1 min-h-0">
+          {imageIds.length ? (
+            /* Samotný viewer (layout viewportov + Cornerstone rendering) */
+            <DynamicLayout
+              viewports={viewports}
+              renderingEngineId={RENDERING_ENGINE_ID}
+              imageIds={imageIds}
+              volumeId={volumeIdToUse}
+              showCineButtons={selectedSeries?.showCine}
+            />
+          ) : (
+            /* Empty state – kým používateľ nenahrá dáta */
+            <div className={card + " p-6 text-sm opacity-80"}>Vyber DICOM súbory.</div>
+          )}
+        </div>
+
+        {imageIds.length > 0 && (
+          <div className={card + " shrink-0 p-2 flex flex-col"}>
+            <Toolbar toolGroupId={toolbarToolGroupId} />
+          </div>
         )}
       </div>
     </div>
