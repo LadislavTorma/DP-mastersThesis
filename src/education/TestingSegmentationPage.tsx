@@ -5,6 +5,8 @@ import { activateTool, createToolGroup } from "../viewer/DCMviewer/ToolService";
 import { defaultToolGroups } from "../viewer/DCMviewer/DefaultToolGroups";
 import { mpr3dPrimaryLayout } from "../viewer/DCMviewer/mpr3dPrimaryLayout";
 import SegmentationToolbar from "./SegmentationToolbar";
+import { getRenderingEngine, volumeLoader } from "@cornerstonejs/core";
+import { segmentation, Enums as csToolsEnums } from "@cornerstonejs/tools";
 import {
   buildSeriesIndex,
   pickDefaultSeries,
@@ -70,6 +72,9 @@ export default function TestingSegmentationPage() {
   // Guard, aby sa tool groupy inicializovali iba raz po nahratí datasetu.
   const toolGroupsCreatedRef = useRef(false);
 
+  // Aktívna segmentation pre túto stránku – aby sme vedeli spraviť cleanup pri zmene step/série.
+  const activeSegmentationIdRef = useRef<string | null>(null);
+
   const canMpr = selectedSeries?.seriesKind === "VOLUME_CANDIDATE";
 
   const viewports = useMemo(() => {
@@ -103,6 +108,140 @@ export default function TestingSegmentationPage() {
     // Brush tool instance key v toolgroup-e.
     activateTool(toolbarToolGroupId, "SphereBrush");
   }, [canMpr, imageIds, toolbarToolGroupId]);
+
+  // Segmentation init (labelmap) patrí iba sem – nie do generického Viewport.
+  // - vytvorí derived labelmap volume pre aktuálny dataset
+  // - zaregistruje segmentation do state
+  // - pridá reprezentáciu do všetkých viewportov v tomto layoute
+  // - pri zmene step/série uprace staré reprezentácie
+  useEffect(() => {
+    if (!imageIds.length) return;
+    if (!canMpr) return;
+
+    let cancelled = false;
+
+    const sanitize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+    const nextSegmentationId = sanitize(
+      `seg_${step?.key ?? "step"}_${selectedSeries?.seriesInstanceUid ?? "series"}`
+    );
+
+    const viewportIds = viewports.map((v) => v.id);
+
+    const cleanupPrev = () => {
+      const prevId = activeSegmentationIdRef.current;
+      if (!prevId || prevId === nextSegmentationId) return;
+
+      for (const vpId of viewportIds) {
+        try {
+          segmentation.removeSegmentationRepresentations(vpId, { segmentationId: prevId }, true);
+        } catch {
+          // ignore
+        }
+      }
+
+      try {
+        segmentation.removeSegmentation(prevId);
+      } catch {
+        // ignore
+      }
+
+      activeSegmentationIdRef.current = null;
+    };
+
+    const init = async () => {
+      cleanupPrev();
+      if (cancelled) return;
+
+      // Zaruč, že základný volume existuje (pre derived labelmap).
+      try {
+        const baseVolume = await volumeLoader.createAndCacheVolume(VOLUME_ID, { imageIds });
+        await baseVolume.load();
+      } catch {
+        // Ak sa volume nedá vytvoriť, segmentation init nemá zmysel.
+        return;
+      }
+
+      if (cancelled) return;
+
+      // Derived labelmap volume.
+      try {
+        const maybePromise = volumeLoader.createAndCacheDerivedLabelmapVolume(VOLUME_ID, {
+          volumeId: nextSegmentationId,
+        });
+        await Promise.resolve(maybePromise as any);
+      } catch {
+        // Ak už existuje v cache, pokračujeme ďalej.
+      }
+
+      if (cancelled) return;
+
+      // Register segmentation (active).
+      const existing = segmentation.state.getSegmentation(nextSegmentationId);
+      if (!existing) {
+        segmentation.addSegmentations(
+          [
+            {
+              segmentationId: nextSegmentationId,
+              representation: {
+                type: csToolsEnums.SegmentationRepresentations.Labelmap,
+                data: { volumeId: nextSegmentationId },
+              },
+            },
+          ],
+          true
+        );
+      }
+
+      // Počkaj, kým sú viewporty reálne enabled v rendering engine.
+      for (let attempt = 0; attempt < 15; attempt++) {
+        if (cancelled) return;
+
+        const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
+        const allReady =
+          !!renderingEngine && viewportIds.every((vpId) => !!renderingEngine.getViewport(vpId));
+
+        if (!allReady) {
+          await new Promise((r) => setTimeout(r, 100));
+          continue;
+        }
+
+        // Uprac stare reprezentácie na viewportoch (aby sa nevrstvili pri Step1/2/3).
+        for (const vpId of viewportIds) {
+          try {
+            segmentation.removeSegmentationRepresentations(vpId, {}, true);
+          } catch {
+            // ignore
+          }
+        }
+
+        // Add labelmap representation to each viewport.
+        for (const vpId of viewportIds) {
+          try {
+            const reps = segmentation.state.getSegmentationRepresentations(vpId, {
+              segmentationId: nextSegmentationId,
+            });
+            if (!reps || reps.length === 0) {
+              segmentation.addLabelmapRepresentationToViewport(vpId, [
+                { segmentationId: nextSegmentationId },
+              ]);
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        activeSegmentationIdRef.current = nextSegmentationId;
+        return;
+      }
+    };
+
+    void init();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canMpr, imageIds, selectedSeries?.seriesInstanceUid, step?.key, viewports]);
 
   // Po výbere súborov:
   // - premeníme súbory → imageIds (handleFileUpload)

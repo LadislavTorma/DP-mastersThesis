@@ -8,8 +8,7 @@ import {
   volumeLoader,
 } from "@cornerstonejs/core";
 import type { Types } from "@cornerstonejs/core";
-import { ToolGroupManager, utilities, segmentation } from "@cornerstonejs/tools";
-import { Enums as csToolsEnums } from "@cornerstonejs/tools";
+import { ToolGroupManager, utilities } from "@cornerstonejs/tools";
 import { scrollVolume } from "@cornerstonejs/core/utilities/scroll";
 
 import { ViewportOverlay } from "./ViewportOverlay";
@@ -47,8 +46,38 @@ export default function Viewport({
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
 
-  const [playCine, setPlayCine] = useState<boolean>(false);
-  const [cineFps, setCineFps] = useState<number>(24);
+  const [playCine, setPlayCine] = useState(false);
+  const [cineFps, setCineFps] = useState(24);
+
+  const setPreset = (preset: string, engineId: string) => {
+    const renderingEngine = getRenderingEngine(engineId);
+    if (!renderingEngine) return;
+
+    const viewport = renderingEngine.getViewport(viewportId);
+    if (!viewport) return;
+
+    (viewport as any).setProperties?.({ preset });
+  };
+
+  const centerMprSlice = (renderingEngine: RenderingEngine) => {
+    if (!volumeId) return;
+
+    const vp = renderingEngine.getViewport(viewportId) as Types.IVolumeViewport | undefined;
+    if (!vp) return;
+
+    const getIds = (vp as any).getImageIds;
+    const ids = typeof getIds === "function" ? (getIds.call(vp) as string[]) : undefined;
+
+    const cur = vp.getCurrentImageIdIndex?.();
+    if (!ids || !ids.length) return;
+    if (typeof cur !== "number") return;
+
+    const mid = Math.floor(ids.length / 2);
+    const delta = mid - cur;
+
+    if (delta !== 0) scrollVolume(vp, volumeId, delta, false);
+    vp.render();
+  };
 
   const loadVolumeToViewport = async (renderingEngine: RenderingEngine) => {
     if (!volumeId) {
@@ -59,58 +88,20 @@ export default function Viewport({
 
     try {
       const volume = await volumeLoader.createAndCacheVolume(volumeId, { imageIds });
-
       await volume.load();
 
       await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId]);
 
-      // Segmentation (labelmap) pre Brush/Eraser: vytvoríme derived labelmap volume + zaregistrujeme
-      // segmentation do state a pridáme reprezentáciu do viewportu.
-      try {
-        const segmentationId = `seg_${String(volumeId).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-
-        const existing = segmentation.state.getSegmentation(segmentationId);
-        if (!existing) {
-          // Nepoužívame createLabelmapVolumeForViewport (je "VolumeViewport"-only a padá na ORTHOGRAPHIC).
-          // Namiesto toho vytvoríme derived labelmap volume priamo z referenčného volumeId.
-          try {
-            const maybePromise = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
-              volumeId: segmentationId,
-            });
-            await Promise.resolve(maybePromise as any);
-          } catch {
-            // Ak už existuje v cache, pokračujeme ďalej.
-          }
-
-          segmentation.addSegmentations(
-            [
-              {
-                segmentationId,
-                representation: {
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                  data: { volumeId: segmentationId },
-                },
-              },
-            ],
-            true
-          );
-        }
-
-        const reps = segmentation.state.getSegmentationRepresentations(viewportId, {
-          segmentationId,
-        });
-
-        if (!reps || reps.length === 0) {
-          segmentation.addLabelmapRepresentationToViewport(viewportId, [{ segmentationId }]);
-        }
-      } catch (e) {
-        console.warn("Segmentation init failed", e);
+      const vp = renderingEngine.getViewport(viewportId) as Types.IVolumeViewport | undefined;
+      if (vp) {
+        vp.resetCamera();
+        vp.render();
       }
 
       if (presetId) setPreset(presetId, renderingEngineId);
 
-      if (viewportType === Enums.ViewportType.ORTHOGRAPHIC && imageIndex !== undefined) {
-        updateSliceInVolume(viewportId, renderingEngine);
+      if (viewportType === Enums.ViewportType.ORTHOGRAPHIC) {
+        centerMprSlice(renderingEngine);
       }
 
       renderingEngine.renderViewports([viewportId]);
@@ -124,46 +115,24 @@ export default function Viewport({
 
     try {
       const viewport = renderingEngine.getStackViewport(viewportId);
-
       const idx = typeof imageIndex === "number" ? imageIndex : 0;
 
       const maybePromise = viewport.setStack(imageIds, idx);
       await Promise.resolve(maybePromise);
 
-      utilities.stackPrefetch.enable(viewport.element);
-
+      // Dôležité. Najprv render, aby sa imageData naozaj chytila
       viewport.render();
+
+      // Potom fit to screen. Toto rieši “maličkú bodku”
+      viewport.resetCamera();
+
+      // Render znova po resete kamery
+      viewport.render();
+
+      utilities.stackPrefetch.enable(viewport.element);
     } catch (error) {
       console.error("Error loading stack to viewport:", error);
     }
-  };
-
-  const setPreset = (preset: string, engineId: string) => {
-    const renderingEngine = getRenderingEngine(engineId);
-    if (!renderingEngine) return;
-
-    const viewport = renderingEngine.getViewport(viewportId);
-    if (!viewport) return;
-
-    // Cornerstone preset API je často typed cez any
-    (viewport as any).setProperties?.({ preset });
-  };
-
-  const updateSliceInVolume = (vpId: string, renderingEngine: RenderingEngine) => {
-    if (imageIndex === undefined) return;
-    if (!volumeId) return;
-
-    const viewport = renderingEngine.getViewport(vpId) as Types.IVolumeViewport | undefined;
-    if (!viewport) return;
-
-    const currentIndex = viewport.getCurrentImageIdIndex?.();
-    if (typeof currentIndex !== "number") return;
-
-    const delta = imageIndex - currentIndex;
-
-    scrollVolume(viewport, volumeId, delta, false);
-
-    viewport.render();
   };
 
   useEffect(() => {
@@ -198,15 +167,19 @@ export default function Viewport({
 
     return () => {
       try {
+        utilities.cine.stopClip(elem);
+      } catch {
+      }
+
+      try {
         renderingEngine.disableElement(viewportId);
       } catch {
-        // ignore
       }
+
       if (toolGroup) {
         try {
           toolGroup.removeViewports(renderingEngineId, viewportId);
         } catch {
-          // ignore
         }
       }
     };
@@ -241,9 +214,10 @@ export default function Viewport({
       }
 
       const maybePromise = viewport.setStack(imageIds, imageIndex);
-      Promise.resolve(maybePromise).then(() => viewport.render()).catch(() => {});
+      Promise.resolve(maybePromise)
+        .then(() => viewport.render())
+        .catch(() => {});
     } catch {
-      // ignore
     }
   }, [imageIndex, imageIds, renderingEngineId, viewportId, viewportType]);
 
@@ -275,7 +249,9 @@ export default function Viewport({
     <div className="viewport">
       <div ref={viewportRef} className="viewportCanvas" />
 
-      {viewportOverlay || <ViewportOverlay viewportType={viewportType} viewportId={viewportId} />}
+      {viewportOverlay || (
+        <ViewportOverlay viewportType={viewportType} viewportId={viewportId} />
+      )}
 
       {showCineButtons && viewportType !== Enums.ViewportType.VOLUME_3D && (
         <div className="cineContainer">
