@@ -38,7 +38,7 @@ export default function AppLayout() {
         )}
       />
 
-      {/* Drawer sidebar (desktop + mobile) */}
+      {/* Drawer sidebar (desktop + mobile)  (i had to add here something so it uploads with correct name)*/}
       <div
         className={clsx(
           "fixed z-50 inset-y-0 left-0 w-72 max-w-[85vw] border-r border-white/10 bg-zinc-950",
