@@ -75,6 +75,11 @@ export default function ViewerPage() {
     return defaultToolGroups.volumeToolGroup.toolGroupId;
   }, [layoutKey]);
 
+
+  const getActiveViewportElement = () => {
+  const el = document.querySelector(".viewportCanvas") as HTMLDivElement | null;
+  return el;
+  };
   // Tool groupy (Cornerstone Tools) vytvoríme až keď máme imageIds.
   // Tieto tool groupy potom používajú jednotlivé viewporty podľa toolGroupId v layoute.
   useEffect(() => {
