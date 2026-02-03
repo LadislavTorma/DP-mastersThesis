@@ -29,6 +29,7 @@ interface Props {
   layout?: string;
   imageIndex?: number;
   showCineButtons?: boolean;
+  onActivated?: (viewportId: string, element: HTMLDivElement) => void;
 }
 
 type VoiRange = { lower: number; upper: number };
@@ -63,6 +64,7 @@ export default function Viewport({
   viewportOverlay,
   imageIndex,
   showCineButtons = false,
+  onActivated,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
 
@@ -256,7 +258,13 @@ export default function Viewport({
   };
 
   return (
-    <div className="viewport">
+    <div
+      className="viewport"
+      onPointerDown={() => {
+        const el = viewportRef.current;
+        if (el) onActivated?.(viewportId, el);
+      }}
+    >
       <div ref={viewportRef} className="viewportCanvas" />
 
       {viewportOverlay || (

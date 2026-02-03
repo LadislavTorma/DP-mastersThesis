@@ -1,8 +1,9 @@
 import React, { useEffect } from "react";
+import { Enums } from "@cornerstonejs/core";
+
 import Viewport from "../DCMviewer/Viewport";
 import { onResize } from "../DCMviewer/resizeUtils";
 import type { ViewportConfig } from "../DCMviewer/ViewportLayoutTypes";
-import { Enums } from "@cornerstonejs/core";
 
 import "./DynamicLayout.css";
 
@@ -13,9 +14,13 @@ interface DynamicLayoutProps {
   volumeId?: string;
   showCineButtons?: boolean;
 
-  // nové
-  presetId?: string;
+  // This preset is applied only to the VOLUME_3D viewport.
+  volume3dPresetId?: string;
+
   stackStartIndex?: number;
+
+  // Used by Toolbar cine to know which viewport the user last interacted with.
+  onViewportActivated?: (viewportId: string, element: HTMLDivElement) => void;
 }
 
 const DynamicLayout: React.FC<DynamicLayoutProps> = ({
@@ -24,8 +29,9 @@ const DynamicLayout: React.FC<DynamicLayoutProps> = ({
   imageIds,
   volumeId,
   showCineButtons = false,
-  presetId,
+  volume3dPresetId,
   stackStartIndex,
+  onViewportActivated,
 }) => {
   useEffect(() => {
     onResize();
@@ -46,6 +52,9 @@ const DynamicLayout: React.FC<DynamicLayoutProps> = ({
         };
 
         const isStack = item.viewportType === Enums.ViewportType.STACK;
+        const isVolume3d = item.viewportType === Enums.ViewportType.VOLUME_3D;
+
+        const presetForThisViewport = isVolume3d ? (volume3dPresetId ?? item.presetId) : item.presetId;
 
         return (
           <div key={item.id} style={itemStyle}>
@@ -57,9 +66,10 @@ const DynamicLayout: React.FC<DynamicLayoutProps> = ({
               renderingEngineId={renderingEngineId}
               imageIds={imageIds}
               volumeId={volumeId}
-              presetId={item.presetId ?? presetId}
+              presetId={presetForThisViewport}
               imageIndex={isStack ? stackStartIndex : undefined}
               showCineButtons={showCineButtons}
+              onActivated={onViewportActivated}
             />
           </div>
         );

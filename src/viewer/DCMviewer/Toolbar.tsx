@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activateTool, isToolActive } from "./ToolService";
 import { utilities } from "@cornerstonejs/tools";
 import {
@@ -24,13 +24,15 @@ export function Toolbar({
   toolGroupId,
   preset,
   onChangePreset,
-  // cine
+  presetEnabled = true,
   getActiveViewportElement,
   cineEnabled,
 }: {
   toolGroupId: string;
   preset: PresetKey;
   onChangePreset: (p: PresetKey) => void;
+
+  presetEnabled?: boolean;
 
   getActiveViewportElement?: () => HTMLDivElement | null;
   cineEnabled?: boolean;
@@ -65,6 +67,15 @@ export function Toolbar({
 
   const [openPreset, setOpenPreset] = useState(false);
   const presetRef = useRef<HTMLDivElement>(null);
+  const presetBtnRef = useRef<HTMLButtonElement>(null);
+  const presetMenuRef = useRef<HTMLDivElement>(null);
+  const [presetMenuPos, setPresetMenuPos] = useState<{ top: number; left: number } | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!presetEnabled) setOpenPreset(false);
+  }, [presetEnabled]);
 
   // cine state
   const [cineOn, setCineOn] = useState(false);
@@ -84,7 +95,53 @@ export function Toolbar({
     return () => document.removeEventListener("mousedown", onDocDown);
   }, [openPreset]);
 
-  // keď sa toolbar odmontuje, zastav cine
+  // Drz preset menu v ramci obrazovky.
+  // Prefer otvorit doprava, ak sa nezmesti, otvor dolava.
+  // Top clampni, aby menu nevyliezlo mimo viewport.
+  useLayoutEffect(() => {
+    if (!openPreset) return;
+
+    const calc = () => {
+      const btn = presetBtnRef.current;
+      const menu = presetMenuRef.current;
+      if (!btn || !menu) return;
+
+      const br = btn.getBoundingClientRect();
+      const mr = menu.getBoundingClientRect();
+
+      const pad = 8;
+      const gap = 8;
+
+      let left = br.right + gap;
+      if (left + mr.width > window.innerWidth - pad) {
+        left = br.left - mr.width - gap;
+      }
+      left = Math.max(pad, Math.min(left, window.innerWidth - mr.width - pad));
+
+      let top = br.top;
+      if (top + mr.height > window.innerHeight - pad) {
+        top = window.innerHeight - mr.height - pad;
+      }
+      top = Math.max(pad, Math.min(top, window.innerHeight - mr.height - pad));
+
+      setPresetMenuPos({ top, left });
+    };
+
+    requestAnimationFrame(calc);
+
+    window.addEventListener("resize", calc);
+    window.addEventListener("scroll", calc, true);
+    return () => {
+      window.removeEventListener("resize", calc);
+      window.removeEventListener("scroll", calc, true);
+    };
+  }, [openPreset]);
+
+  useEffect(() => {
+    if (presetEnabled) return;
+    if (openPreset) setOpenPreset(false);
+  }, [presetEnabled, openPreset]);
+
   useEffect(() => {
     return () => {
       const el = getActiveViewportElement?.();
@@ -132,24 +189,37 @@ export function Toolbar({
 
   return (
     <div className="flex flex-col items-center gap-2">
-      {/* Preset dropdown */}
       <div className="relative" ref={presetRef}>
         <button
           type="button"
-          onClick={() => setOpenPreset((v) => !v)}
+          onClick={() => {
+            if (!presetEnabled) return;
+            setOpenPreset((v) => !v);
+          }}
+          disabled={!presetEnabled}
           className={openPreset || preset !== "default" ? btnActive : btnBase}
           aria-haspopup="menu"
           aria-expanded={openPreset}
           aria-label="Preset"
-          title="Preset"
+          title={
+            presetEnabled
+              ? "Preset (iba 3D viewport)"
+              : "Preset je dostupny iba v layoute s 3D viewportom"
+          }
+          ref={presetBtnRef}
         >
           <FaPalette className="h-4 w-4" />
         </button>
 
-        {openPreset && (
+        {openPreset && presetEnabled && (
           <div
             role="menu"
-            className="absolute left-full ml-2 top-0 z-50 min-w-40 rounded-2xl border border-white/10 bg-[#0b0b0d]/95 shadow-xl shadow-black/60 backdrop-blur p-1"
+            ref={presetMenuRef}
+            className="fixed z-50 min-w-40 rounded-2xl border border-white/10 bg-[#0b0b0d]/95 shadow-xl shadow-black/60 backdrop-blur p-1 max-h-[calc(100vh-16px)] overflow-auto"
+            style={{
+              top: presetMenuPos?.top ?? 8,
+              left: presetMenuPos?.left ?? 8,
+            }}
           >
             {presets.map((p) => {
               const active = p.key === preset;
@@ -180,7 +250,6 @@ export function Toolbar({
         )}
       </div>
 
-      {/* Tool buttons */}
       {tools.map((t) => {
         const active = isToolActive(toolGroupId, t.key);
         const Icon = t.Icon;
@@ -199,7 +268,6 @@ export function Toolbar({
         );
       })}
 
-      {/* Cine panel */}
       <div className="mt-2 w-full">
         <button
           type="button"
