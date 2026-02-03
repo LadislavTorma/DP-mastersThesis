@@ -31,6 +31,26 @@ interface Props {
   showCineButtons?: boolean;
 }
 
+type VoiRange = { lower: number; upper: number };
+
+const CT_PRESETS: Record<string, { wc: number; ww: number; voi: VoiRange }> = {
+  "CT-Bone": {
+    wc: 300,
+    ww: 2000,
+    voi: { lower: 300 - 2000 / 2, upper: 300 + 2000 / 2 },
+  },
+  "CT-Soft-Tissue": {
+    wc: 40,
+    ww: 400,
+    voi: { lower: 40 - 400 / 2, upper: 40 + 400 / 2 },
+  },
+  "CT-Lung": {
+    wc: -600,
+    ww: 1500,
+    voi: { lower: -600 - 1500 / 2, upper: -600 + 1500 / 2 },
+  },
+};
+
 export default function Viewport({
   viewportId,
   viewportType,
@@ -49,14 +69,24 @@ export default function Viewport({
   const [playCine, setPlayCine] = useState(false);
   const [cineFps, setCineFps] = useState(24);
 
-  const setPreset = (preset: string, engineId: string) => {
-    const renderingEngine = getRenderingEngine(engineId);
-    if (!renderingEngine) return;
+  const applyPresetToViewport = (vp: any, preset: string) => {
+    if (!vp || !preset) return;
 
-    const viewport = renderingEngine.getViewport(viewportId);
-    if (!viewport) return;
+    // 1) Skús natívny preset, ak ho vp podporuje
+    try {
+      vp.setProperties?.({ preset });
+      return;
+    } catch {
+    }
 
-    (viewport as any).setProperties?.({ preset });
+    // 2) Fallback na VOI podľa mapy
+    const p = CT_PRESETS[preset];
+    if (!p) return;
+
+    try {
+      vp.setProperties?.({ voiRange: p.voi });
+    } catch {
+    }
   };
 
   const centerMprSlice = (renderingEngine: RenderingEngine) => {
@@ -92,13 +122,16 @@ export default function Viewport({
 
       await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId]);
 
-      const vp = renderingEngine.getViewport(viewportId) as Types.IVolumeViewport | undefined;
+      const vp = renderingEngine.getViewport(viewportId) as any;
       if (vp) {
-        vp.resetCamera();
-        vp.render();
+        vp.resetCamera?.();
+        vp.render?.();
       }
 
-      if (presetId) setPreset(presetId, renderingEngineId);
+      if (presetId && vp) {
+        applyPresetToViewport(vp, presetId);
+        vp.render?.();
+      }
 
       if (viewportType === Enums.ViewportType.ORTHOGRAPHIC) {
         centerMprSlice(renderingEngine);
@@ -114,22 +147,25 @@ export default function Viewport({
     if (!imageIds || imageIds.length === 0) return;
 
     try {
-      const viewport = renderingEngine.getStackViewport(viewportId);
+      const vp = renderingEngine.getStackViewport(viewportId);
       const idx = typeof imageIndex === "number" ? imageIndex : 0;
 
-      const maybePromise = viewport.setStack(imageIds, idx);
+      const maybePromise = vp.setStack(imageIds, idx);
       await Promise.resolve(maybePromise);
 
-      // Dôležité. Najprv render, aby sa imageData naozaj chytila
-      viewport.render();
+      // Render aby bol image pripravený
+      vp.render();
 
-      // Potom fit to screen. Toto rieši “maličkú bodku”
-      viewport.resetCamera();
+      // Fit to screen, rieši bodku
+      vp.resetCamera();
+      vp.render();
 
-      // Render znova po resete kamery
-      viewport.render();
+      if (presetId) {
+        applyPresetToViewport(vp as any, presetId);
+        vp.render();
+      }
 
-      utilities.stackPrefetch.enable(viewport.element);
+      utilities.stackPrefetch.enable(vp.element);
     } catch (error) {
       console.error("Error loading stack to viewport:", error);
     }
@@ -194,32 +230,6 @@ export default function Viewport({
     imageIndex,
     defaultOptions,
   ]);
-
-  useEffect(() => {
-    if (viewportType !== Enums.ViewportType.STACK) return;
-    if (!imageIds || imageIds.length === 0) return;
-    if (imageIndex === undefined) return;
-
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    if (!renderingEngine) return;
-
-    try {
-      const viewport = renderingEngine.getStackViewport(viewportId);
-
-      const fn = (viewport as any).setImageIdIndex;
-      if (typeof fn === "function") {
-        fn.call(viewport, imageIndex);
-        viewport.render();
-        return;
-      }
-
-      const maybePromise = viewport.setStack(imageIds, imageIndex);
-      Promise.resolve(maybePromise)
-        .then(() => viewport.render())
-        .catch(() => {});
-    } catch {
-    }
-  }, [imageIndex, imageIds, renderingEngineId, viewportId, viewportType]);
 
   const onChangeCinePlay = () => {
     setPlayCine((prev) => {

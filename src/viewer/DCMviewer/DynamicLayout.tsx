@@ -12,6 +12,9 @@ interface DynamicLayoutProps {
   imageIds: string[];
   volumeId?: string;
   showCineButtons?: boolean;
+
+  // nové
+  presetId?: string;
   stackStartIndex?: number;
 }
 
@@ -21,6 +24,7 @@ const DynamicLayout: React.FC<DynamicLayoutProps> = ({
   imageIds,
   volumeId,
   showCineButtons = false,
+  presetId,
   stackStartIndex,
 }) => {
   useEffect(() => {
@@ -53,7 +57,7 @@ const DynamicLayout: React.FC<DynamicLayoutProps> = ({
               renderingEngineId={renderingEngineId}
               imageIds={imageIds}
               volumeId={volumeId}
-              presetId={item.presetId}
+              presetId={item.presetId ?? presetId}
               imageIndex={isStack ? stackStartIndex : undefined}
               showCineButtons={showCineButtons}
             />
