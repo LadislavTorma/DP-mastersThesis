@@ -10,6 +10,7 @@ import AppLayout from "./AppLayout";
 import ViewerPage from "./viewerPage";
 import AboutPage from "./AboutPage";
 import TestingPage from "./TestingPage";
+import LearningPage from "./education/LearningPage";
 import TestingMeasuringPage from "./education/TestingMeasuringPage";
 import TestingSegmentationPage from "./education/TestingSegmentationPage";
 import TestingTbd1Page from "./education/TestingTbd1Page";
@@ -47,7 +48,7 @@ export default function AppRoutes() {
         {/* Podstránky sekcie Education */}
         <Route
           path="/education/learning"
-          element={<Placeholder title="Education. Learning" />}
+          element={<LearningPage />}
         />
         <Route
           path="/education/testing"

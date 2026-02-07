@@ -90,3 +90,9 @@ src/pnpm-lock.yaml
 .next/
 out/
 
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+*.venv
