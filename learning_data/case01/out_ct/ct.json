@@ -1,0 +1,26 @@
+{
+	"Modality": "CT",
+	"Manufacturer": "GE",
+	"ManufacturersModelName": "LightSpeed_Pro_16",
+	"PatientPosition": "FFS",
+	"ProcedureStepDescription": "KUNAS",
+	"SoftwareVersions": "07MW11.10",
+	"SeriesDescription": "+C",
+	"ProtocolName": "+C",
+	"ScanOptions": "HELICAL_MODE",
+	"ImageType": ["ORIGINAL", "PRIMARY", "AXIAL"],
+	"SeriesNumber": 4,
+	"AcquisitionTime": "07:37:14.000000",
+	"AcquisitionNumber": 1,
+	"XRayExposure": 27,
+	"ReconMatrixPE": 512,
+	"ImageOrientationPatientDICOM": [
+		1,
+		0,
+		0,
+		0,
+		1,
+		0	],
+	"ConversionSoftware": "dcm2niix",
+	"ConversionSoftwareVersion": "v1.0.20181125  (JP2:OpenJPEG) GCC9.3.0"
+}
