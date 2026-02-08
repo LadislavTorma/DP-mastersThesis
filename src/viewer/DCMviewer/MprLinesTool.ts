@@ -2,6 +2,7 @@ import {
   getEnabledElement,
   getEnabledElementByViewportId,
   utilities as csUtils,
+  Enums,
 } from "@cornerstonejs/core";
 import type {
   Types as csCoreTypes,
@@ -39,6 +40,11 @@ const toOrientationKey = (
   orientation: string | number | undefined
 ): keyof typeof COLORS | undefined => {
   if (orientation === undefined || orientation === null) return undefined;
+
+  if (orientation === Enums.OrientationAxis.AXIAL) return "axial";
+  if (orientation === Enums.OrientationAxis.SAGITTAL) return "sagittal";
+  if (orientation === Enums.OrientationAxis.CORONAL) return "coronal";
+
   const key = String(orientation).toLowerCase();
   if (key.includes("axial")) return "axial";
   if (key.includes("sagittal")) return "sagittal";
@@ -47,6 +53,11 @@ const toOrientationKey = (
 };
 
 const getViewportColorFallback = (viewport: any): string | undefined => {
+  const id = String(viewport?.id ?? "").toLowerCase();
+  if (id.includes("axial")) return "rgb(191, 33, 47)";
+  if (id.includes("sagittal")) return "rgb(0, 111, 60)";
+  if (id.includes("coronal")) return "rgb(38, 75, 150)";
+
   const orientation = viewport?.options?.orientation;
   const key = toOrientationKey(orientation);
   if (!key) return undefined;

@@ -128,7 +128,7 @@ export const volumeViewportTools: Tool[] = [
         const renderingEngine = getRenderingEngine(renderingEngineId);
         if (!renderingEngine) {
           console.warn(`Rendering engine ${renderingEngineId} not found`);
-          return "black";
+          return undefined as unknown as string;
         }
         const viewport = renderingEngine.getViewport(viewportId);
 
@@ -138,7 +138,7 @@ export const volumeViewportTools: Tool[] = [
           | undefined;
 
         const orientationKey = normalizeOrientationKey(orientation);
-        return (orientationKey && colorsByOrientation[orientationKey]) ?? "black";
+        return (orientationKey && colorsByOrientation[orientationKey]) ?? (undefined as unknown as string);
       },
     },
   },

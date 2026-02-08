@@ -176,14 +176,14 @@ const MEASURING_VOLUME_TOOLGROUP = {
           if (keyFromId) return colorsByOrientation[keyFromId];
 
           const renderingEngine = getRenderingEngine(renderingEngineId ?? RENDERING_ENGINE_ID);
-          if (!renderingEngine) return "black";
+          if (!renderingEngine) return undefined as unknown as string;
           const viewport = renderingEngine.getViewport(viewportId);
           const orientation = (viewport as any)?.options?.orientation as
             | Enums.OrientationAxis
             | string
             | undefined;
           const key = normalizeOrientationKey(orientation, viewportId);
-          return (key && colorsByOrientation[key]) ?? "black";
+          return (key && colorsByOrientation[key]) ?? (undefined as unknown as string);
         },
       },
     },
