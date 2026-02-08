@@ -10,6 +10,29 @@ const colorsByOrientation: Record<string, string> = {
   coronal: "rgb(38,75,150)",
 };
 
+const normalizeOrientationKey = (
+  orientation: OrientationAxis | string | undefined
+): keyof typeof colorsByOrientation | undefined => {
+  if (orientation === OrientationAxis.AXIAL || orientation === "AXIAL" || orientation === "axial") {
+    return "axial";
+  }
+  if (
+    orientation === OrientationAxis.SAGITTAL ||
+    orientation === "SAGITTAL" ||
+    orientation === "sagittal"
+  ) {
+    return "sagittal";
+  }
+  if (
+    orientation === OrientationAxis.CORONAL ||
+    orientation === "CORONAL" ||
+    orientation === "coronal"
+  ) {
+    return "coronal";
+  }
+  return undefined;
+};
+
 export const volume3dViewportTools: Tool[] = [
   {
     key: "Zoom",
@@ -102,7 +125,7 @@ export const volumeViewportTools: Tool[] = [
         viewportId: string,
         renderingEngineId: string
       ): string {
-        const renderingEngine = getRenderingEngine("myRenderingEngine");
+        const renderingEngine = getRenderingEngine(renderingEngineId);
         if (!renderingEngine) {
           console.warn(`Rendering engine ${renderingEngineId} not found`);
           return "black";
@@ -114,10 +137,8 @@ export const volumeViewportTools: Tool[] = [
           | string
           | undefined;
 
-        const orientationKey =
-          typeof orientation === "string" ? orientation : String(orientation);
-
-        return colorsByOrientation[orientationKey] ?? "black";
+        const orientationKey = normalizeOrientationKey(orientation);
+        return (orientationKey && colorsByOrientation[orientationKey]) ?? "black";
       },
     },
   },

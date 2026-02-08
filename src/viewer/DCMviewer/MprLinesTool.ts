@@ -35,6 +35,25 @@ const COLORS = {
   outline: [255, 255, 255],
 } satisfies Record<string, [number, number, number]>;
 
+const toOrientationKey = (
+  orientation: string | number | undefined
+): keyof typeof COLORS | undefined => {
+  if (orientation === undefined || orientation === null) return undefined;
+  const key = String(orientation).toLowerCase();
+  if (key.includes("axial")) return "axial";
+  if (key.includes("sagittal")) return "sagittal";
+  if (key.includes("coronal")) return "coronal";
+  return undefined;
+};
+
+const getViewportColorFallback = (viewport: any): string | undefined => {
+  const orientation = viewport?.options?.orientation;
+  const key = toOrientationKey(orientation);
+  if (!key) return undefined;
+  const rgb = COLORS[key];
+  return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+};
+
 const OPERATION = {
   DRAG: 1,
   ROTATE: 2,
@@ -616,7 +635,9 @@ export default class MprLinesTool extends CrosshairsTool {
     const newStpoints: any[] = [];
     const viewportColor = this._getReferenceLineColor?.(viewport.id);
     const color =
-      viewportColor !== undefined ? viewportColor : "rgb(200, 200, 200)";
+      viewportColor !== undefined
+        ? viewportColor
+        : (getViewportColorFallback(viewport) ?? "rgb(200, 200, 200)");
 
     referenceLines.forEach((line, lineIndex) => {
       // get color for the reference line
@@ -636,7 +657,9 @@ export default class MprLinesTool extends CrosshairsTool {
       );
 
       let color =
-        viewportColor !== undefined ? viewportColor : "rgb(200, 200, 200)";
+        viewportColor !== undefined
+          ? viewportColor
+          : (getViewportColorFallback(otherViewport) ?? "rgb(200, 200, 200)");
 
       const { activeOperation } = data.handles;
 
@@ -690,7 +713,9 @@ export default class MprLinesTool extends CrosshairsTool {
 
       if (viewportControllable) {
         color =
-          viewportColor !== undefined ? viewportColor : "rgb(200, 200, 200)";
+          viewportColor !== undefined
+            ? viewportColor
+            : (getViewportColorFallback(otherViewport) ?? "rgb(200, 200, 200)");
 
         const rotHandlesActive =
           data.handles.activeOperation === OPERATION.ROTATE;
