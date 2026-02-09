@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Enums, getRenderingEngine } from "@cornerstonejs/core";
+import { Enums as csToolsEnums } from "@cornerstonejs/tools";
+import { eventTarget } from "@cornerstonejs/core";
+
 import DynamicLayout from "../viewer/DCMviewer/DynamicLayout";
 import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
-import { createToolGroup } from "../viewer/DCMviewer/ToolService";
-import MeasuringToolbar from "./MeasuringToolbar";
-import { Enums as csToolsEnums } from "@cornerstonejs/tools";
+import { createToolGroup, activateTool } from "../viewer/DCMviewer/ToolService";
 import { defaultToolGroups } from "../viewer/DCMviewer/DefaultToolGroups";
 import { mpr3dPrimaryLayout } from "../viewer/DCMviewer/mpr3dPrimaryLayout";
 import {
@@ -14,31 +15,26 @@ import {
   type SeriesRecord,
 } from "../viewer/study/studyManager";
 
+import TestingMeasuringToolbar from "./TestingMeasuringToolbar";
+import { MEASURING_TEST } from "./measuringTest/measuringTestConfig";
+import {
+  clearReferences,
+  downloadReferencesJson,
+  importReferencesJsonFile,
+  loadReferences,
+  saveReference,
+  type ReferenceMap,
+} from "./measuringTest/measuringTestStorage";
+import {
+  extractCandidate,
+  normalizeViewportOrientationFromId,
+  pointsMatchWithinTolerance,
+  type MeasurementCandidate,
+} from "./measuringTest/extractMeasurement";
+
 // IDs pre Cornerstone: musia byť konzistentné naprieč viewer kódom.
 const RENDERING_ENGINE_ID = "myRenderingEngine";
 const VOLUME_ID = "cornerstoneStreamingImageVolume:measuringVolume";
-
-type MeasuringStep = {
-  key: string;
-  title: string;
-  assetPath: string;
-  hint: string;
-};
-
-const STEPS: MeasuringStep[] = [
-  {
-    key: "step-1",
-    title: "Step 1",
-    assetPath: "education/measuring/step1.zip",
-    hint: "Zvoľ Length a zmeraj vzdialenosť medzi dvoma bodmi (napr. priemer cievy).",
-  },
-  {
-    key: "step-2",
-    title: "Step 2",
-    assetPath: "education/measuring/step2.zip",
-    hint: "Zvoľ Angle (CobbAngle) a zmeraj uhol medzi dvoma čiarami.",
-  },
-];
 
 // UI tokeny
 const card =
@@ -85,50 +81,21 @@ const normalizeOrientationKey = (
 };
 
 function resolveAssetUrl(path: string) {
-  return new URL(`/${path}`, window.location.origin).toString();
+  const base = import.meta.env.BASE_URL || "/";
+  const baseUrl = new URL(base, window.location.origin);
+  return new URL(path, baseUrl).toString();
 }
 
-// Tool group pre merania.
-// Kľúčové je, aby ľavé tlačidlo bolo voľné pre meracie nástroje.
-const MEASURING_STACK_TOOLGROUP = {
-  toolGroupId: "MEASURING_STACK_TOOLGROUP",
-  tools: [
-    {
-      key: "Pan",
-      tooltype: "active",
-      options: { bindings: [{ mouseButton: csToolsEnums.MouseBindings.Auxiliary }] },
-    },
-    {
-      key: "Zoom",
-      tooltype: "active",
-      options: {
-        bindings: [
-          {
-            mouseButton: csToolsEnums.MouseBindings.Wheel,
-            modifierKey: csToolsEnums.KeyboardBindings.Ctrl,
-          },
-        ],
-      },
-    },
-    {
-      key: "WindowLevel",
-      tooltype: "active",
-      options: { bindings: [{ mouseButton: csToolsEnums.MouseBindings.Secondary }] },
-    },
-    {
-      key: "StackScroll",
-      tooltype: "active",
-      options: { bindings: [{ mouseButton: csToolsEnums.MouseBindings.Wheel }] },
-    },
-    // Meracie nástroje necháme ako passive, aktivujú sa cez toolbar.
-    { key: "Length", tooltype: "passive" },
-    { key: "CobbAngle", tooltype: "passive" },
-    { key: "Bidirectional", tooltype: "passive" },
-    { key: "RectangleROI", tooltype: "passive" },
-    { key: "EllipticalROI", tooltype: "passive" },
-    { key: "Probe", tooltype: "passive" },
-  ],
-} as const;
+type StepStatus = "todo" | "inProgress" | "submitted";
+
+type StepResult = {
+  status: StepStatus;
+  tries: number;
+  measured?: number;
+  unit?: string;
+  passed?: boolean;
+  message?: string;
+};
 
 // Tool group pre MPR (volume) s MPR lines + meracie nástroje.
 const MEASURING_VOLUME_TOOLGROUP = {
@@ -176,17 +143,18 @@ const MEASURING_VOLUME_TOOLGROUP = {
           if (keyFromId) return colorsByOrientation[keyFromId];
 
           const renderingEngine = getRenderingEngine(renderingEngineId ?? RENDERING_ENGINE_ID);
-          if (!renderingEngine) return undefined as unknown as string;
+          if (!renderingEngine) return "black";
           const viewport = renderingEngine.getViewport(viewportId);
           const orientation = (viewport as any)?.options?.orientation as
             | Enums.OrientationAxis
             | string
             | undefined;
           const key = normalizeOrientationKey(orientation, viewportId);
-          return (key && colorsByOrientation[key]) ?? (undefined as unknown as string);
+          return (key && colorsByOrientation[key]) ?? "black";
         },
       },
     },
+    // Meracie nástroje necháme ako passive, aktivujú sa cez toolbar.
     { key: "Length", tooltype: "passive" },
     { key: "CobbAngle", tooltype: "passive" },
     { key: "Bidirectional", tooltype: "passive" },
@@ -196,24 +164,52 @@ const MEASURING_VOLUME_TOOLGROUP = {
   ],
 } as const;
 
+function getInitialResults(): Record<string, StepResult> {
+  const out: Record<string, StepResult> = {};
+  for (const c of MEASURING_TEST.cases) {
+    for (const t of c.tasks) {
+      out[`${c.caseId}:${t.taskId}`] = { status: "todo", tries: 0 };
+    }
+  }
+  return out;
+}
+
+function isAuthorMode(): boolean {
+  const sp = new URLSearchParams(window.location.search);
+  return sp.get("author") === "1";
+}
+
 export default function TestingMeasuringPage() {
   const [stepIndex, setStepIndex] = useState<number>(0);
-  const step = STEPS[stepIndex];
+  const activeCase = MEASURING_TEST.cases[stepIndex];
+  const activeTask = activeCase.tasks[0];
+
+  const [refs, setRefs] = useState<ReferenceMap>({});
+  const [results, setResults] = useState<Record<string, StepResult>>(getInitialResults());
 
   const [imageIds, setImageIds] = useState<string[]>([]);
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(null);
   const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
+
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [taskStarted, setTaskStarted] = useState(false);
+  const [candidate, setCandidate] = useState<MeasurementCandidate | null>(null);
+
   const toolGroupsCreatedRef = useRef(false);
+  const author = useMemo(() => isAuthorMode(), []);
 
   const viewports = useMemo(() => {
     return mpr3dPrimaryLayout.map((vp) => {
       if (vp.viewportType === Enums.ViewportType.VOLUME_3D) return vp;
       return { ...vp, toolGroup: MEASURING_VOLUME_TOOLGROUP.toolGroupId };
     });
+  }, []);
+
+  useEffect(() => {
+    setRefs(loadReferences(MEASURING_TEST));
   }, []);
 
   useEffect(() => {
@@ -225,19 +221,45 @@ export default function TestingMeasuringPage() {
     toolGroupsCreatedRef.current = true;
   }, [imageIds]);
 
-  const loadStepDataset = async () => {
+  useEffect(() => {
+    const eventName =
+      (csToolsEnums as any)?.Events?.ANNOTATION_COMPLETED ?? "CORNERSTONE_TOOLS_ANNOTATION_COMPLETED";
+
+    const handler = (evt: Event) => {
+      const detail = (evt as any).detail;
+      const c = extractCandidate(detail, taskStarted ? activeTask.toolKey : undefined);
+      if (!c) return;
+
+      setCandidate(c);
+      setError(null);
+    };
+
+    eventTarget.addEventListener(eventName, handler);
+    return () => eventTarget.removeEventListener(eventName, handler);
+  }, [activeTask.toolKey, taskStarted]);
+
+  const loadCaseDataset = async () => {
     setError(null);
     setIsLoading(true);
+
     try {
-      const url = resolveAssetUrl(step.assetPath);
-      const res = await fetch(url);
+      const url = resolveAssetUrl(activeCase.assetPath);
+      const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) {
         throw new Error(
-          `Dataset pre ${step.title} sa nenašiel (${res.status}). Skús nahrať vlastný .zip.`
+          `Dataset sa nenašiel (${res.status}). Skontroluj, či existuje ${activeCase.assetPath} v public priečinku.`
+        );
+      }
+
+      const contentType = res.headers.get("content-type") ?? "";
+      if (contentType.includes("text/html")) {
+        throw new Error(
+          `Server vrátil HTML namiesto ZIPu (${url}). Skontroluj, či súbor existuje v public a či sa správne servuje.`
         );
       }
       const blob = await res.blob();
-      const file = new File([blob], `${step.key}.zip`, { type: "application/zip" });
+      const file = new File([blob], `${activeCase.caseId}.zip`, { type: "application/zip" });
+
       const ids = await handleFileUpload(file);
       if (!ids?.length) throw new Error("Dataset je prázdny alebo sa nedal spracovať.");
 
@@ -249,30 +271,11 @@ export default function TestingMeasuringPage() {
 
       if (best) setImageIds(sortSeriesImageIds(best));
       else setImageIds(ids);
+
+      setTaskStarted(false);
+      setCandidate(null);
     } catch (e: any) {
       setError(e?.message ?? "Chyba pri načítaní datasetu.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const onUpload = async (file: File) => {
-    setError(null);
-    setIsLoading(true);
-    try {
-      const ids = await handleFileUpload(file);
-      if (!ids?.length) throw new Error("Súbor je prázdny alebo sa nedal spracovať.");
-
-      const index = buildSeriesIndex(ids);
-      setSeriesList(index);
-
-      const best = pickDefaultSeries(index);
-      setSelectedSeries(best);
-
-      if (best) setImageIds(sortSeriesImageIds(best));
-      else setImageIds(ids);
-    } catch (e: any) {
-      setError(e?.message ?? "Chyba pri nahratí súboru.");
     } finally {
       setIsLoading(false);
     }
@@ -301,6 +304,9 @@ export default function TestingMeasuringPage() {
 
       if (best) setImageIds(sortSeriesImageIds(best));
       else setImageIds(all);
+
+      setTaskStarted(false);
+      setCandidate(null);
     } catch (e: any) {
       setError(e?.message ?? "Chyba pri nahratí súborov.");
     } finally {
@@ -316,32 +322,147 @@ export default function TestingMeasuringPage() {
     else setImageIds([]);
 
     toolGroupsCreatedRef.current = false;
+    setCandidate(null);
+    setTaskStarted(false);
   };
 
-  // Pri zmene stepu vyčisti viewer.
+  const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
+  const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
+
+  const startTask = () => {
+    setTaskStarted(true);
+    setCandidate(null);
+    setError(null);
+    setResults((prev) => ({
+      ...prev,
+      [stepKey]: { ...stepResult, status: "inProgress", message: undefined },
+    }));
+    activateTool(MEASURING_VOLUME_TOOLGROUP.toolGroupId, activeTask.toolKey);
+  };
+
+  const evalCandidate = () => {
+    if (!candidate) {
+      setError("Najprv sprav meranie, potom Submit.");
+      return;
+    }
+    if (candidate.toolKey !== activeTask.toolKey) {
+      setError(`Použi tool ${activeTask.toolKey}. Teraz si spravil ${candidate.toolKey}.`);
+      return;
+    }
+
+    const currentRefs = loadReferences(MEASURING_TEST);
+    const ref = currentRefs?.[activeCase.caseId]?.[activeTask.taskId];
+
+    if (!ref && !author) {
+      setError("Chýba referencia. Otvor stránku s ?author=1 a ulož referenciu, alebo importuj JSON.");
+      return;
+    }
+
+    let passed = true;
+    let msg = "OK";
+
+    if (activeTask.requiredOrientation !== "ANY") {
+      const actual = candidate.viewportOrientation ?? normalizeViewportOrientationFromId(candidate.viewportId);
+      if (actual !== activeTask.requiredOrientation) {
+        passed = false;
+        msg = `Zlá rovina. Očakáva sa ${activeTask.requiredOrientation}, meral si ${actual}.`;
+      }
+    }
+
+    if (passed && ref) {
+      const diff = Math.abs(candidate.value - ref.value);
+      if (diff > activeTask.tolerance) {
+        passed = false;
+        msg = `Mimo tolerancie. Rozdiel ${diff.toFixed(2)} ${activeTask.unit}, tolerancia ${activeTask.tolerance} ${activeTask.unit}.`;
+      }
+
+      if (passed && activeTask.locationToleranceMm && ref.pointsWorld && candidate.pointsWorld) {
+        const ok = pointsMatchWithinTolerance(candidate.pointsWorld, ref.pointsWorld, activeTask.locationToleranceMm);
+        if (!ok) {
+          passed = false;
+          msg = `Meranie je pravdepodobne na inom mieste. Skús kliknúť bližšie k cieľu.`;
+        }
+      }
+    }
+
+    setResults((prev) => ({
+      ...prev,
+      [stepKey]: {
+        status: "submitted",
+        tries: (prev[stepKey]?.tries ?? 0) + 1,
+        measured: candidate.value,
+        unit: candidate.unit,
+        passed,
+        message: msg,
+      },
+    }));
+
+    setTaskStarted(false);
+  };
+
+  const saveRef = () => {
+    if (!candidate) {
+      setError("Najprv sprav meranie, potom ulož referenciu.");
+      return;
+    }
+    if (candidate.toolKey !== activeTask.toolKey) {
+      setError(`Referencia musí byť spravená s toolom ${activeTask.toolKey}.`);
+      return;
+    }
+
+    saveReference(MEASURING_TEST, activeCase.caseId, activeTask.taskId, {
+      toolKey: candidate.toolKey,
+      value: candidate.value,
+      unit: candidate.unit,
+      pointsWorld: candidate.pointsWorld,
+      viewportOrientation: candidate.viewportOrientation ?? "UNKNOWN",
+    });
+
+    setRefs(loadReferences(MEASURING_TEST));
+    setError(null);
+  };
+
+  const goNext = () => {
+    const next = Math.min(stepIndex + 1, MEASURING_TEST.cases.length - 1);
+    setStepIndex(next);
+  };
+
+  const goPrev = () => {
+    const prev = Math.max(stepIndex - 1, 0);
+    setStepIndex(prev);
+  };
+
   useEffect(() => {
     setImageIds([]);
     setSeriesList([]);
     setSelectedSeries(null);
     setPickedFilesCount(0);
     setError(null);
+    setCandidate(null);
+    setTaskStarted(false);
+    toolGroupsCreatedRef.current = false;
   }, [stepIndex]);
+
+  const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
 
   return (
     <div
       className={`${card} h-full min-h-0 overflow-hidden`}
-      style={{ display: "grid", gridTemplateColumns: "360px 1fr" }}
+      style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
     >
       <div className="h-full min-h-0 overflow-auto border-r border-white/10 p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="text-sm font-semibold text-zinc-50">Education. Testing. Measuring</div>
+            <div className="text-sm font-semibold text-zinc-50">
+              Education. Testing. Measuring
+            </div>
             <div className="mt-1 text-xs text-zinc-400">
-              Tu si používateľ trénuje meracie nástroje (Length, Angle, ROI, Probe).
+              Test režim. 3 úlohy, 3 ZIPy. Režim: {author ? "author" : "student"}.
             </div>
           </div>
+
           <span className="rounded-md border border-white/10 bg-black/20 px-2 py-1 text-[11px] text-zinc-300">
-            Stack
+            MPR
           </span>
         </div>
 
@@ -351,101 +472,231 @@ export default function TestingMeasuringPage() {
           </div>
         ) : null}
 
-        <div className="mt-5 flex flex-col gap-3">
-          <div className="text-xs font-semibold text-zinc-300">DICOM upload</div>
-          <input
-            id="dicom-upload-measuring"
-            type="file"
-            multiple
-            accept=".dcm,.zip,application/dicom"
-            onChange={onPickFiles}
-            className="sr-only"
-          />
+        <div className="mt-5 grid gap-3">
+          <div className="text-xs font-semibold text-zinc-300">Úlohy</div>
 
-          <label htmlFor="dicom-upload-measuring" className={btn + " cursor-pointer select-none"}>
-            Nahrať DICOM
-          </label>
+          <div className="grid gap-2">
+            {MEASURING_TEST.cases.map((c, idx) => {
+              const k = `${c.caseId}:${c.tasks[0].taskId}`;
+              const r = results[k];
+              const badge =
+                r?.status === "submitted"
+                  ? r.passed
+                    ? "OK"
+                    : "FAIL"
+                  : r?.status === "inProgress"
+                    ? "RUN"
+                    : "TODO";
 
-          <div className="text-xs text-zinc-400">
-            {pickedFilesCount
-              ? `Vybraté súbory: ${pickedFilesCount}`
-              : "Vyber .dcm alebo .zip (môžeš označiť viac súborov naraz)"}
-            {!!seriesList.length && (
-              <div className="opacity-70">Nájdené série: {seriesList.length}</div>
-            )}
+              const badgeClass =
+                badge === "OK"
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-100"
+                  : badge === "FAIL"
+                    ? "border-red-500/30 bg-red-500/10 text-red-100"
+                    : "border-white/10 bg-black/20 text-zinc-300";
+
+              return (
+                <button
+                  key={c.caseId}
+                  className={
+                    "w-full rounded-xl border border-white/10 bg-black/10 p-3 text-left hover:bg-white/[0.06] transition " +
+                    (idx === stepIndex ? "ring-2 ring-white/10" : "")
+                  }
+                  onClick={() => setStepIndex(idx)}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-sm font-semibold text-zinc-100">{c.title}</div>
+                    <span className={"rounded-md border px-2 py-0.5 text-[11px] " + badgeClass}>
+                      {badge}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-zinc-400">{c.tasks[0].title}</div>
+                </button>
+              );
+            })}
           </div>
 
-          {seriesList.length > 0 && (
-            <select
-              value={selectedSeries?.seriesInstanceUid ?? ""}
-              onChange={(e) => onSelectSeries(e.target.value)}
-              className={field}
-            >
-              {seriesList.map((s) => (
-                <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
-                  {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
-                </option>
-              ))}
-            </select>
-          )}
+          <div className="mt-2 grid gap-2 rounded-xl border border-white/10 bg-black/10 p-3">
+            <div className="text-sm font-semibold text-zinc-100">
+              {activeCase.title}. {activeTask.title}
+            </div>
+            <div className="text-xs text-zinc-400">{activeTask.hint}</div>
 
-          <div className="text-xs font-semibold text-zinc-300">Krok</div>
-          <select
-            className={field}
-            value={stepIndex}
-            onChange={(e) => setStepIndex(Number(e.target.value))}
-          >
-            {STEPS.map((s, idx) => (
-              <option key={s.key} value={idx}>
-                {s.title}
-              </option>
-            ))}
-          </select>
+            <div className="mt-2 grid gap-2">
+              <button className={btn} onClick={loadCaseDataset} disabled={isLoading}>
+                Načítať dataset (ZIP)
+              </button>
 
-          <div className="text-sm text-zinc-200">{step.hint}</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button className={btn} onClick={goPrev} disabled={stepIndex === 0}>
+                  Predošlé
+                </button>
+                <button
+                  className={btn}
+                  onClick={goNext}
+                  disabled={stepIndex === MEASURING_TEST.cases.length - 1}
+                >
+                  Ďalšie
+                </button>
+              </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={btn} onClick={loadStepDataset} disabled={isLoading}>
-              Načítať dataset
-            </button>
-            <label className={btn}>
-              Nahrať vlastný (.zip)
-              <input
-                type="file"
-                accept=".zip,.dcm,application/zip"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void onUpload(f);
-                }}
-              />
-            </label>
-          </div>
+              <button className={btn} onClick={startTask} disabled={!imageIds.length || isLoading}>
+                Start task
+              </button>
 
-          <div className="mt-2 text-xs text-zinc-400">
-            Tip. Pan je na stredné tlačidlo, WindowLevel na pravé, scroll je kolieskom.
-            Meracie nástroje idú na ľavé.
+              <button className={btn} onClick={evalCandidate} disabled={!taskStarted || isLoading}>
+                Submit
+              </button>
+
+              {author ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button className={btn} onClick={saveRef} disabled={!candidate}>
+                    Uložiť referenciu
+                  </button>
+                  <button className={btn} onClick={() => downloadReferencesJson(MEASURING_TEST)}>
+                    Export JSON
+                  </button>
+                </div>
+              ) : null}
+
+              {author ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className={btn + " cursor-pointer"}>
+                    Import JSON
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          await importReferencesJsonFile(MEASURING_TEST, f);
+                          setRefs(loadReferences(MEASURING_TEST));
+                          setError(null);
+                        } catch (err: any) {
+                          setError(err?.message ?? "Chyba pri importe JSON.");
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    className={btn}
+                    onClick={() => {
+                      clearReferences(MEASURING_TEST);
+                      setRefs(loadReferences(MEASURING_TEST));
+                    }}
+                  >
+                    Clear refs
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Referencia</div>
+                {refForActive ? (
+                  <div className="mt-1 text-xs text-zinc-100">
+                    {refForActive.value.toFixed(2)} {activeTask.unit}
+                    <span className="ml-2 text-zinc-400">
+                      ({refForActive.toolKey}, {refForActive.viewportOrientation ?? "UNKNOWN"})
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-1 text-xs text-zinc-400">
+                    Nie je uložená. {author ? "Sprav meranie a ulož." : "Popros autora o referenciu alebo import."}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-black/10 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Posledné meranie</div>
+                {candidate ? (
+                  <div className="mt-1 text-xs text-zinc-100">
+                    {candidate.toolKey}. {candidate.value.toFixed(2)} {candidate.unit}
+                    <div className="mt-1 text-[11px] text-zinc-400">
+                      Viewport: {candidate.viewportId ?? "unknown"} ({candidate.viewportOrientation ?? "UNKNOWN"})
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-1 text-xs text-zinc-400">Zatiaľ nič.</div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-black/10 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Výsledok</div>
+                {stepResult.status === "submitted" ? (
+                  <div className="mt-1 text-xs text-zinc-100">
+                    <span className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
+                      {stepResult.passed ? "OK" : "FAIL"}
+                    </span>
+                    <span className="ml-2 text-zinc-300">
+                      {stepResult.measured?.toFixed(2)} {stepResult.unit}
+                    </span>
+                    <div className="mt-1 text-[11px] text-zinc-400">{stepResult.message}</div>
+                  </div>
+                ) : (
+                  <div className="mt-1 text-xs text-zinc-400">Zatiaľ neodovzdané.</div>
+                )}
+              </div>
+
+              <div className="mt-3">
+                <div className="text-xs font-semibold text-zinc-300">Upload (fallback)</div>
+                <input
+                  id="dicom-upload-measuring"
+                  type="file"
+                  multiple
+                  accept=".dcm,.zip,application/dicom"
+                  onChange={onPickFiles}
+                  className="sr-only"
+                />
+                <label htmlFor="dicom-upload-measuring" className={btn + " mt-2 cursor-pointer select-none"}>
+                  Nahrať vlastné DICOM
+                </label>
+                <div className="mt-2 text-xs text-zinc-400">
+                  {pickedFilesCount ? `Vybraté súbory: ${pickedFilesCount}` : "Vyber .dcm alebo .zip."}
+                </div>
+              </div>
+
+              {seriesList.length > 1 ? (
+                <div className="mt-3">
+                  <div className="text-xs font-semibold text-zinc-300">Series</div>
+                  <select
+                    className={field + " mt-2"}
+                    value={selectedSeries?.seriesInstanceUid ?? ""}
+                    onChange={(e) => onSelectSeries(e.target.value)}
+                  >
+                    {seriesList.map((s) => (
+                            <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
+                              {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
 
       <div className="h-full min-h-0" style={{ display: "grid", gridTemplateColumns: "56px 1fr" }}>
         <div className="border-r border-white/10 p-2">
-          <MeasuringToolbar toolGroupId={MEASURING_VOLUME_TOOLGROUP.toolGroupId} />
+          <TestingMeasuringToolbar
+            toolGroupId={MEASURING_VOLUME_TOOLGROUP.toolGroupId}
+            requiredToolKey={activeTask.toolKey}
+          />
         </div>
 
         <div className="h-full min-h-0">
           {!imageIds.length ? (
             <div className="h-full flex items-center justify-center text-sm text-zinc-400">
-              Načítaj dataset a potom meraj.
+              Najprv načítaj dataset alebo nahraj vlastné DICOM súbory.
             </div>
           ) : (
             <DynamicLayout
-              viewports={viewports}
               renderingEngineId={RENDERING_ENGINE_ID}
-              imageIds={imageIds}
               volumeId={VOLUME_ID}
-              showCineButtons={false}
+              imageIds={imageIds}
+              viewports={viewports as any}
             />
           )}
         </div>
