@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Enums, getRenderingEngine } from "@cornerstonejs/core";
 import { Enums as csToolsEnums } from "@cornerstonejs/tools";
 import { eventTarget } from "@cornerstonejs/core";
@@ -180,6 +181,7 @@ function isAuthorMode(): boolean {
 }
 
 export default function TestingMeasuringPage() {
+  const navigate = useNavigate();
   const [stepIndex, setStepIndex] = useState<number>(0);
   const activeCase = MEASURING_TEST.cases[stepIndex];
   const activeTask = activeCase.tasks[0];
@@ -197,6 +199,7 @@ export default function TestingMeasuringPage() {
 
   const [taskStarted, setTaskStarted] = useState(false);
   const [candidate, setCandidate] = useState<MeasurementCandidate | null>(null);
+  const [showHelp, setShowHelp] = useState(true);
 
   const toolGroupsCreatedRef = useRef(false);
   const author = useMemo(() => isAuthorMode(), []);
@@ -209,7 +212,34 @@ export default function TestingMeasuringPage() {
   }, []);
 
   useEffect(() => {
-    setRefs(loadReferences(MEASURING_TEST));
+    const ensureReferences = async () => {
+      const existing = loadReferences(MEASURING_TEST);
+      if (existing && Object.keys(existing).length > 0) {
+        setRefs(existing);
+        return;
+      }
+
+      try {
+        const url = resolveAssetUrl("references/measuring_exam_1.references.json");
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) {
+          setRefs(existing);
+          return;
+        }
+
+        const blob = await res.blob();
+        const file = new File([blob], "measuring_exam_1.references.json", {
+          type: "application/json",
+        });
+
+        await importReferencesJsonFile(MEASURING_TEST, file);
+        setRefs(loadReferences(MEASURING_TEST));
+      } catch {
+        setRefs(existing);
+      }
+    };
+
+    void ensureReferences();
   }, []);
 
   useEffect(() => {
@@ -353,11 +383,6 @@ export default function TestingMeasuringPage() {
     const currentRefs = loadReferences(MEASURING_TEST);
     const ref = currentRefs?.[activeCase.caseId]?.[activeTask.taskId];
 
-    if (!ref && !author) {
-      setError("Chýba referencia. Otvor stránku s ?author=1 a ulož referenciu, alebo importuj JSON.");
-      return;
-    }
-
     let passed = true;
     let msg = "OK";
 
@@ -383,6 +408,12 @@ export default function TestingMeasuringPage() {
           msg = `Meranie je pravdepodobne na inom mieste. Skús kliknúť bližšie k cieľu.`;
         }
       }
+    }
+
+    if (passed && !ref) {
+      msg = author
+        ? "Bez referencie (author) — môžeš ju uložiť cez Save reference."
+        : "OK (bez referencie)";
     }
 
     setResults((prev) => ({
@@ -443,6 +474,11 @@ export default function TestingMeasuringPage() {
     toolGroupsCreatedRef.current = false;
   }, [stepIndex]);
 
+  useEffect(() => {
+    void loadCaseDataset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCase.assetPath]);
+
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
 
   return (
@@ -450,6 +486,45 @@ export default function TestingMeasuringPage() {
       className={`${card} h-full min-h-0 overflow-hidden`}
       style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
     >
+      {showHelp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-white/10 bg-zinc-900/95 p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="text-lg font-semibold text-zinc-100">Ako pracovať s Measuring testom</div>
+                <div className="mt-1 text-sm text-zinc-400">Krátke pokyny pre úspešné vyhodnotenie merania.</div>
+              </div>
+              <button className={btn} onClick={() => setShowHelp(false)}>Zavrieť</button>
+            </div>
+
+            <div className="mt-5 grid gap-4 text-sm text-zinc-200">
+              <ol className="list-decimal pl-5 space-y-2">
+                <li>Vyber úlohu vľavo. Dataset sa načíta automaticky.</li>
+                <li>Klikni <strong>Start task</strong> a použi správny nástroj (napr. Length).</li>
+                <li>Meraj v správnej rovine (ak je požadovaná).</li>
+                <li>Klikni <strong>Submit</strong> a skontroluj výsledok (OK/FAIL).</li>
+              </ol>
+              <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
+                Tipy: <strong>Wheel</strong> = scroll slice, <strong>Right click</strong> = Window/Level,
+                <strong> Ctrl + Wheel</strong> = Zoom, <strong>Shift + drag</strong> = MPR lines.
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-between">
+              <label className="text-xs text-zinc-400">
+                <input
+                  type="checkbox"
+                  className="mr-2 align-middle"
+                  checked={!showHelp}
+                  onChange={(e) => setShowHelp(!e.target.checked)}
+                />
+                Už mi to neukazuj pri otvorení
+              </label>
+              <button className={btn} onClick={() => setShowHelp(false)}>Rozumiem</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="h-full min-h-0 overflow-auto border-r border-white/10 p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -523,10 +598,6 @@ export default function TestingMeasuringPage() {
             <div className="text-xs text-zinc-400">{activeTask.hint}</div>
 
             <div className="mt-2 grid gap-2">
-              <button className={btn} onClick={loadCaseDataset} disabled={isLoading}>
-                Načítať dataset (ZIP)
-              </button>
-
               <div className="grid grid-cols-2 gap-2">
                 <button className={btn} onClick={goPrev} disabled={stepIndex === 0}>
                   Predošlé
@@ -673,6 +744,13 @@ export default function TestingMeasuringPage() {
                   </select>
                 </div>
               ) : null}
+
+              <button
+                className={btn + " mt-4"}
+                onClick={() => navigate("/education/testing")}
+              >
+                Ukončiť testovanie
+              </button>
             </div>
           </div>
         </div>
