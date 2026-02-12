@@ -43,7 +43,7 @@ export const MEASURING_TEST: MeasuringTestDefinition = {
     {
       caseId: "step-1",
       title: "Step 1",
-      assetPath: "education/segmentation/step1.zip",
+      assetPath: "/education/segmentation/step1.zip",
       tasks: [
         {
           taskId: "t1",
@@ -61,7 +61,7 @@ export const MEASURING_TEST: MeasuringTestDefinition = {
     {
       caseId: "step-2",
       title: "Step 2",
-      assetPath: "education/segmentation/step2.zip",
+      assetPath: "/education/segmentation/step2.zip",
       tasks: [
         {
           taskId: "t2",
@@ -79,7 +79,7 @@ export const MEASURING_TEST: MeasuringTestDefinition = {
     {
       caseId: "step-3",
       title: "Step 3",
-      assetPath: "education/segmentation/step3.zip",
+      assetPath: "/education/segmentation/step3.zip",
       tasks: [
         {
           taskId: "t3",
@@ -95,3 +95,27 @@ export const MEASURING_TEST: MeasuringTestDefinition = {
     },
   ],
 };
+
+// Developer debug print (range, tolerance, units)
+(() => {
+  try {
+    console.groupCollapsed("[MEASURING_TEST] config overview");
+    MEASURING_TEST.cases.forEach((c) => {
+      c.tasks.forEach((t) => {
+        const range =
+          t.valueKind === "lengthMm"
+            ? `${Math.max(0, -t.tolerance)}..${t.tolerance} mm`
+            : t.valueKind === "angleDeg"
+            ? `${-t.tolerance}..${t.tolerance} deg`
+            : `${-t.tolerance}..${t.tolerance} HU`;
+
+        console.log(
+          `[${c.caseId}/${t.taskId}] tool=${t.toolKey} kind=${t.valueKind} orientation=${t.requiredOrientation} tol=${t.tolerance}${t.unit} locationTol=${t.locationToleranceMm ?? "n/a"} range=${range}`
+        );
+      });
+    });
+    console.groupEnd();
+  } catch (e) {
+    console.warn("[MEASURING_TEST] debug print failed", e);
+  }
+})();

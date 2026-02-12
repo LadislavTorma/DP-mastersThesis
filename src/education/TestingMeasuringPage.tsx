@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Enums, getRenderingEngine } from "@cornerstonejs/core";
-import { Enums as csToolsEnums } from "@cornerstonejs/tools";
+import { Enums as csToolsEnums, annotation } from "@cornerstonejs/tools";
 import { eventTarget } from "@cornerstonejs/core";
 
 import DynamicLayout from "../viewer/DCMviewer/DynamicLayout";
@@ -17,7 +17,9 @@ import {
 } from "../viewer/study/studyManager";
 
 import TestingMeasuringToolbar from "./TestingMeasuringToolbar";
+import TestingHelpModal from "./TestingHelpModal";
 import { MEASURING_TEST } from "./measuringTest/measuringTestConfig";
+import type { OrientationRequirement } from "./measuringTest/measuringTestConfig";
 import {
   clearReferences,
   downloadReferencesJson,
@@ -89,6 +91,39 @@ function resolveAssetUrl(path: string) {
 
 type StepStatus = "todo" | "inProgress" | "submitted";
 
+type DebugBreakdown = {
+  valueCheck?: {
+    ok: boolean;
+    measured: number;
+    reference?: number;
+    diff?: number;
+    tolerance: number;
+    unit: string;
+    range?: { min: number; max: number };
+  };
+  orientationCheck?: {
+    ok: boolean;
+    expected: OrientationRequirement;
+    actual?: string;
+  };
+  locationCheck?: {
+    ok: boolean;
+    toleranceMm: number;
+  };
+  mprPlanes?: {
+    current: {
+      viewportId: string;
+      origin: number[] | null;
+      normal: number[] | null;
+    }[];
+    reference?: {
+      viewportId: string;
+      origin: number[] | null;
+      normal: number[] | null;
+    }[];
+  };
+};
+
 type StepResult = {
   status: StepStatus;
   tries: number;
@@ -96,6 +131,7 @@ type StepResult = {
   unit?: string;
   passed?: boolean;
   message?: string;
+  debugBreakdown?: DebugBreakdown;
 };
 
 // Tool group pre MPR (volume) s MPR lines + meracie nástroje.
@@ -200,6 +236,7 @@ export default function TestingMeasuringPage() {
   const [taskStarted, setTaskStarted] = useState(false);
   const [candidate, setCandidate] = useState<MeasurementCandidate | null>(null);
   const [showHelp, setShowHelp] = useState(true);
+  const [showHint, setShowHint] = useState(false);
 
   const toolGroupsCreatedRef = useRef(false);
   const author = useMemo(() => isAuthorMode(), []);
@@ -273,7 +310,9 @@ export default function TestingMeasuringPage() {
     setIsLoading(true);
 
     try {
-      const url = resolveAssetUrl(activeCase.assetPath);
+      const url = activeCase.assetPath;
+      console.log("resolvedZipUrl:", url);
+
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) {
         throw new Error(
@@ -283,8 +322,9 @@ export default function TestingMeasuringPage() {
 
       const contentType = res.headers.get("content-type") ?? "";
       if (contentType.includes("text/html")) {
+        console.warn("Server returned HTML instead of ZIP", { url: res.url ?? url, contentType });
         throw new Error(
-          `Server vrátil HTML namiesto ZIPu (${url}). Skontroluj, či súbor existuje v public a či sa správne servuje.`
+          `Server vrátil HTML namiesto ZIPu. Skontroluj, či súbor existuje v public a či sa správne servuje.`
         );
       }
       const blob = await res.blob();
@@ -357,7 +397,7 @@ export default function TestingMeasuringPage() {
   };
 
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
-  const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
+  const stepResult: StepResult = results[stepKey] ?? { status: "todo", tries: 0 };
 
   const startTask = () => {
     setTaskStarted(true);
@@ -380,11 +420,50 @@ export default function TestingMeasuringPage() {
       return;
     }
 
+    console.groupCollapsed("[MEASURING_TEST] evaluate submission");
+    console.log("caseId:", activeCase.caseId);
+    console.log("taskId:", activeTask.taskId);
+    console.log("toolKey:", activeTask.toolKey);
+    console.log("valueKind:", activeTask.valueKind);
+    console.log("requiredOrientation:", activeTask.requiredOrientation);
+    console.log("tolerance:", activeTask.tolerance, activeTask.unit);
+    console.log("locationToleranceMm:", activeTask.locationToleranceMm ?? "n/a");
+    console.log("measured:", {
+      value: candidate.value,
+      unit: candidate.unit,
+      toolKey: candidate.toolKey,
+      viewportId: candidate.viewportId,
+      orientation: candidate.viewportOrientation ?? "UNKNOWN",
+      pointsWorld: candidate.pointsWorld ?? null,
+    });
+
+    const getMprPlanes = () => {
+      const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
+      if (!renderingEngine) return null;
+      const planeIds = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"] as const;
+      return planeIds.map((id) => {
+        const vp: any = renderingEngine.getViewport(id);
+        const camera = vp?.getCamera?.();
+        return {
+          viewportId: id,
+          origin: camera?.focalPoint ?? null,
+          normal: camera?.viewPlaneNormal ?? null,
+        };
+      });
+    };
+
+    const mprPlanesCurrent = getMprPlanes();
+    console.log("mprPlanes:", mprPlanesCurrent ?? "renderingEngine not found");
+
     const currentRefs = loadReferences(MEASURING_TEST);
     const ref = currentRefs?.[activeCase.caseId]?.[activeTask.taskId];
+    console.log("reference:", ref ?? "none");
 
     let passed = true;
     let msg = "OK";
+    let orientationCheck: DebugBreakdown["orientationCheck"] | undefined;
+    let valueCheck: DebugBreakdown["valueCheck"] | undefined;
+    let locationCheck: DebugBreakdown["locationCheck"] | undefined;
 
     if (activeTask.requiredOrientation !== "ANY") {
       const actual = candidate.viewportOrientation ?? normalizeViewportOrientationFromId(candidate.viewportId);
@@ -392,17 +471,54 @@ export default function TestingMeasuringPage() {
         passed = false;
         msg = `Zlá rovina. Očakáva sa ${activeTask.requiredOrientation}, meral si ${actual}.`;
       }
+      orientationCheck = {
+        ok: actual === activeTask.requiredOrientation,
+        expected: activeTask.requiredOrientation,
+        actual,
+      };
+      console.log("orientationCheck:", {
+        expected: activeTask.requiredOrientation,
+        actual,
+        passed,
+      });
     }
 
     if (passed && ref) {
       const diff = Math.abs(candidate.value - ref.value);
-      if (diff > activeTask.tolerance) {
+      const ok = diff <= activeTask.tolerance;
+      valueCheck = {
+        ok,
+        measured: candidate.value,
+        reference: ref.value,
+        diff,
+        tolerance: activeTask.tolerance,
+        unit: activeTask.unit,
+        range: { min: ref.value - activeTask.tolerance, max: ref.value + activeTask.tolerance },
+      };
+      console.log("valueCheck:", {
+        measured: candidate.value,
+        reference: ref.value,
+        diff,
+        tolerance: activeTask.tolerance,
+        unit: activeTask.unit,
+      });
+      if (!ok) {
         passed = false;
         msg = `Mimo tolerancie. Rozdiel ${diff.toFixed(2)} ${activeTask.unit}, tolerancia ${activeTask.tolerance} ${activeTask.unit}.`;
       }
 
       if (passed && activeTask.locationToleranceMm && ref.pointsWorld && candidate.pointsWorld) {
         const ok = pointsMatchWithinTolerance(candidate.pointsWorld, ref.pointsWorld, activeTask.locationToleranceMm);
+        locationCheck = {
+          ok,
+          toleranceMm: activeTask.locationToleranceMm,
+        };
+        console.log("locationCheck:", {
+          ok,
+          toleranceMm: activeTask.locationToleranceMm,
+          candidatePointsWorld: candidate.pointsWorld,
+          referencePointsWorld: ref.pointsWorld,
+        });
         if (!ok) {
           passed = false;
           msg = `Meranie je pravdepodobne na inom mieste. Skús kliknúť bližšie k cieľu.`;
@@ -414,7 +530,16 @@ export default function TestingMeasuringPage() {
       msg = author
         ? "Bez referencie (author) — môžeš ju uložiť cez Save reference."
         : "OK (bez referencie)";
+      valueCheck = {
+        ok: true,
+        measured: candidate.value,
+        tolerance: activeTask.tolerance,
+        unit: activeTask.unit,
+      };
     }
+
+    console.log("result:", { passed, message: msg });
+    console.groupEnd();
 
     setResults((prev) => ({
       ...prev,
@@ -425,10 +550,51 @@ export default function TestingMeasuringPage() {
         unit: candidate.unit,
         passed,
         message: msg,
+        debugBreakdown: {
+          valueCheck,
+          orientationCheck,
+          locationCheck,
+          mprPlanes: mprPlanesCurrent
+            ? {
+                current: mprPlanesCurrent,
+                reference: ref?.mprPlanes,
+              }
+            : undefined,
+        },
       },
     }));
 
     setTaskStarted(false);
+    setShowHint(true);
+  };
+
+  const clearMeasurement = () => {
+    const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
+    let removed = false;
+
+    if (candidate?.annotationUID) {
+      annotation.state.removeAnnotation(candidate.annotationUID);
+      removed = true;
+    } else if (renderingEngine && candidate?.viewportId && candidate?.toolKey) {
+      const vp: any = renderingEngine.getViewport(candidate.viewportId);
+      const element = vp?.element as HTMLDivElement | undefined;
+      if (element) {
+        const anns = annotation.state.getAnnotations(candidate.toolKey, element) ?? [];
+        const last = anns[anns.length - 1];
+        if (last?.annotationUID) {
+          annotation.state.removeAnnotation(last.annotationUID);
+          removed = true;
+        }
+      }
+    }
+
+    if (removed && renderingEngine) {
+      const viewportIds = viewports.map((v) => v.id);
+      renderingEngine.renderViewports(viewportIds);
+    }
+
+    setCandidate(null);
+    setError(null);
   };
 
   const saveRef = () => {
@@ -441,12 +607,27 @@ export default function TestingMeasuringPage() {
       return;
     }
 
+    const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
+    const planeIds = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"] as const;
+    const mprPlanes = renderingEngine
+      ? planeIds.map((id) => {
+          const vp: any = renderingEngine.getViewport(id);
+          const camera = vp?.getCamera?.();
+          return {
+            viewportId: id,
+            origin: camera?.focalPoint ?? null,
+            normal: camera?.viewPlaneNormal ?? null,
+          };
+        })
+      : undefined;
+
     saveReference(MEASURING_TEST, activeCase.caseId, activeTask.taskId, {
       toolKey: candidate.toolKey,
       value: candidate.value,
       unit: candidate.unit,
       pointsWorld: candidate.pointsWorld,
       viewportOrientation: candidate.viewportOrientation ?? "UNKNOWN",
+      mprPlanes,
     });
 
     setRefs(loadReferences(MEASURING_TEST));
@@ -474,10 +655,7 @@ export default function TestingMeasuringPage() {
     toolGroupsCreatedRef.current = false;
   }, [stepIndex]);
 
-  useEffect(() => {
-    void loadCaseDataset();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCase.assetPath]);
+  // Dataset sa načíta až po kliknutí na úlohu.
 
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
 
@@ -486,31 +664,25 @@ export default function TestingMeasuringPage() {
       className={`${card} h-full min-h-0 overflow-hidden`}
       style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
     >
-      {showHelp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-2xl rounded-2xl border border-white/10 bg-zinc-900/95 p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="text-lg font-semibold text-zinc-100">Ako pracovať s Measuring testom</div>
-                <div className="mt-1 text-sm text-zinc-400">Krátke pokyny pre úspešné vyhodnotenie merania.</div>
-              </div>
-              <button className={btn} onClick={() => setShowHelp(false)}>Zavrieť</button>
+      <TestingHelpModal
+        open={showHelp}
+        title="Ako pracovať s Measuring testom"
+        subtitle="Krátke pokyny pre úspešné vyhodnotenie merania."
+        onClose={() => setShowHelp(false)}
+        closeLabel="Zavrieť"
+        body={
+          <>
+            <ol className="list-decimal pl-5 space-y-2">
+              <li>Vyber úlohu vľavo. Dataset sa načíta automaticky.</li>
+              <li>Klikni <strong>Start task</strong> a použi správny nástroj (napr. Length).</li>
+              <li>Meraj v správnej rovine (ak je požadovaná).</li>
+              <li>Klikni <strong>Submit</strong> a skontroluj výsledok (OK/FAIL).</li>
+            </ol>
+            <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
+              Tipy: <strong>Wheel</strong> = scroll slice, <strong>Right click</strong> = Window/Level,
+              <strong> Ctrl + Wheel</strong> = Zoom, <strong>Shift + drag</strong> = MPR lines.
             </div>
-
-            <div className="mt-5 grid gap-4 text-sm text-zinc-200">
-              <ol className="list-decimal pl-5 space-y-2">
-                <li>Vyber úlohu vľavo. Dataset sa načíta automaticky.</li>
-                <li>Klikni <strong>Start task</strong> a použi správny nástroj (napr. Length).</li>
-                <li>Meraj v správnej rovine (ak je požadovaná).</li>
-                <li>Klikni <strong>Submit</strong> a skontroluj výsledok (OK/FAIL).</li>
-              </ol>
-              <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
-                Tipy: <strong>Wheel</strong> = scroll slice, <strong>Right click</strong> = Window/Level,
-                <strong> Ctrl + Wheel</strong> = Zoom, <strong>Shift + drag</strong> = MPR lines.
-              </div>
-            </div>
-
-            <div className="mt-5 flex items-center justify-between">
+            <div className="mt-2 flex items-center justify-between">
               <label className="text-xs text-zinc-400">
                 <input
                   type="checkbox"
@@ -522,9 +694,212 @@ export default function TestingMeasuringPage() {
               </label>
               <button className={btn} onClick={() => setShowHelp(false)}>Rozumiem</button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        }
+      />
+
+      <TestingHelpModal
+        open={showHint}
+        title={stepResult.status === "submitted" ? `Results: ${activeTask.title}` : `Hint: ${activeTask.title}`}
+        subtitle={stepResult.status === "submitted" ? "Vyhodnotenie merania" : activeTask.hint}
+        onClose={() => setShowHint(false)}
+        closeLabel="Zavrieť"
+        body={
+          stepResult.status === "submitted" ? (
+            <>
+              <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Hodnota</div>
+                <div
+                  className={
+                    stepResult.debugBreakdown?.valueCheck?.ok ? "text-emerald-200" : "text-red-200"
+                  }
+                >
+                  {stepResult.debugBreakdown?.valueCheck?.measured?.toFixed(2)} {stepResult.unit}
+                </div>
+                {stepResult.debugBreakdown?.valueCheck?.reference !== undefined ? (
+                  <div className="text-sm text-zinc-100">
+                    Referencia: {stepResult.debugBreakdown.valueCheck.reference.toFixed(2)} {stepResult.unit}
+                  </div>
+                ) : (
+                  <div className="text-sm text-zinc-400">Referencia: n/a</div>
+                )}
+                {stepResult.debugBreakdown?.valueCheck?.diff !== undefined ? (
+                  <div className="text-sm text-zinc-100">
+                    Rozdiel: {stepResult.debugBreakdown.valueCheck.diff.toFixed(2)} {stepResult.unit}
+                  </div>
+                ) : null}
+                <div className="text-sm text-zinc-100">
+                  Tolerancia: {activeTask.tolerance} {activeTask.unit}
+                </div>
+              </div>
+
+              {activeTask.requiredOrientation !== "ANY" ? (
+                <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+                  <div className="text-xs font-semibold text-zinc-300">Orientácia</div>
+                  <div
+                    className={
+                      stepResult.debugBreakdown?.orientationCheck?.ok ? "text-emerald-200" : "text-red-200"
+                    }
+                  >
+                    {stepResult.debugBreakdown?.orientationCheck?.actual ?? "UNKNOWN"}
+                  </div>
+                  <div className="text-sm text-zinc-100">
+                    Očakávané: {activeTask.requiredOrientation}
+                  </div>
+                </div>
+              ) : null}
+
+              {activeTask.locationToleranceMm ? (
+                <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+                  <div className="text-xs font-semibold text-zinc-300">Poloha</div>
+                  <div
+                    className={
+                      stepResult.debugBreakdown?.locationCheck?.ok ? "text-emerald-200" : "text-red-200"
+                    }
+                  >
+                    {stepResult.debugBreakdown?.locationCheck?.ok ? "OK" : "MIMO"}
+                  </div>
+                  <div className="text-sm text-zinc-100">
+                    Tolerancia: {activeTask.locationToleranceMm} mm
+                  </div>
+                  <div
+                    className={
+                      stepResult.debugBreakdown?.locationCheck?.ok ? "text-emerald-200" : "text-red-200"
+                    }
+                  >
+                    Candidate: {candidate?.pointsWorld ? candidate.pointsWorld.map((p) => p.map((v) => v.toFixed(2)).join(", ")).join(" | ") : "n/a"}
+                  </div>
+                  <div
+                    className={
+                      stepResult.debugBreakdown?.locationCheck?.ok ? "text-emerald-200" : "text-red-200"
+                    }
+                  >
+                    Reference: {refForActive?.pointsWorld ? refForActive.pointsWorld.map((p) => p.map((v) => v.toFixed(2)).join(", ")).join(" | ") : "n/a"}
+                  </div>
+                </div>
+              ) : null}
+
+              {stepResult.debugBreakdown?.mprPlanes?.current ? (
+                <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+                  <div className="text-xs font-semibold text-zinc-300">MPR roviny</div>
+                  {stepResult.debugBreakdown.mprPlanes.current.map((p) => {
+                    const refPlane = stepResult.debugBreakdown?.mprPlanes?.reference?.find(
+                      (r) => r.viewportId === p.viewportId
+                    );
+                    const expectedViewportId =
+                      activeTask.requiredOrientation === "AXIAL"
+                        ? "CT_AXIAL"
+                        : activeTask.requiredOrientation === "SAGITTAL"
+                          ? "CT_SAGITTAL"
+                          : activeTask.requiredOrientation === "CORONAL"
+                            ? "CT_CORONAL"
+                            : null;
+                    const isExpectedPlane = expectedViewportId === p.viewportId;
+                    const originDiff =
+                      p.origin && refPlane?.origin
+                        ? Math.sqrt(
+                            Math.pow(p.origin[0] - refPlane.origin[0], 2) +
+                              Math.pow(p.origin[1] - refPlane.origin[1], 2) +
+                              Math.pow(p.origin[2] - refPlane.origin[2], 2)
+                          )
+                        : undefined;
+                    const normalDot =
+                      p.normal && refPlane?.normal
+                        ? p.normal[0] * refPlane.normal[0] +
+                          p.normal[1] * refPlane.normal[1] +
+                          p.normal[2] * refPlane.normal[2]
+                        : undefined;
+                    const normalAngleDeg =
+                      typeof normalDot === "number"
+                        ? (Math.acos(Math.min(1, Math.max(-1, normalDot))) * 180) / Math.PI
+                        : undefined;
+
+                    const originOk = originDiff === undefined ? true : originDiff <= 1;
+                    const normalOk = normalAngleDeg === undefined ? true : normalAngleDeg <= 1;
+
+                    return (
+                      <div key={p.viewportId} className="text-xs text-zinc-200">
+                        <div
+                          className={
+                            "text-[11px] " +
+                            (isExpectedPlane ? "text-emerald-200 font-semibold" : "text-zinc-400")
+                          }
+                        >
+                          {p.viewportId}
+                        </div>
+                        <div className="mt-1 text-[12px]">
+                          Origin: {p.origin ? p.origin.map((v) => v.toFixed(2)).join(", ") : "n/a"}
+                        </div>
+                        <div className="text-[12px]">
+                          Normal: {p.normal ? p.normal.map((v) => v.toFixed(3)).join(", ") : "n/a"}
+                        </div>
+                        {refPlane ? (
+                          <div className="mt-1 text-[12px] text-zinc-300">
+                            Ref origin: {refPlane.origin ? refPlane.origin.map((v) => v.toFixed(2)).join(", ") : "n/a"}
+                          </div>
+                        ) : (
+                          <div className="mt-1 text-[12px] text-zinc-400">Referencia: n/a</div>
+                        )}
+                        {originDiff !== undefined ? (
+                          <div className={originOk ? "text-emerald-200" : "text-red-200"}>
+                            Origin diff: {originDiff.toFixed(2)} mm (tol 1mm)
+                          </div>
+                        ) : null}
+                        {normalAngleDeg !== undefined ? (
+                          <div className={normalOk ? "text-emerald-200" : "text-red-200"}>
+                            Normal diff: {normalAngleDeg.toFixed(2)}° (tol 1°)
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <div className="rounded-xl border border-white/10 bg-black/20 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Zadanie úlohy</div>
+                <div className="mt-1 text-sm text-zinc-100">
+                  Zmeraj požadovanú štruktúru v zadanom reze a potvrď výsledok.
+                  Postupuj presne podľa cieľovej oblasti a používaj správny nástroj.
+                  Presnosť merania ovplyvňuje aj nastavenie rezov (MPR lines).
+                </div>
+              </div>
+
+              <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Požiadavky</div>
+                <div className="text-sm text-zinc-100">
+                  Rovina merania: {activeTask.requiredOrientation}
+                </div>
+                <div className="text-sm text-zinc-100">
+                  Tolerancia: {activeTask.tolerance} {activeTask.unit}
+                </div>
+                <div className="text-sm text-zinc-100">
+                  Tolerancia MPR lines: 1 mm / 1° (hodnotí sa aj nastavenie MPR rovín)
+                </div>
+                {activeTask.locationToleranceMm ? (
+                  <div className="text-sm text-zinc-100">
+                    Tolerancia polohy: {activeTask.locationToleranceMm} mm
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Hodnotené parametre</div>
+                <div className="text-sm text-zinc-100">Typ hodnoty: {activeTask.valueKind}</div>
+                <div className="text-sm text-zinc-100">Jednotka: {activeTask.unit}</div>
+                {activeTask.locationToleranceMm ? (
+                  <div className="text-sm text-zinc-100">Poloha merania (v mm)</div>
+                ) : (
+                  <div className="text-sm text-zinc-100">Poloha merania sa nevyhodnocuje</div>
+                )}
+                <div className="text-sm text-zinc-100">Nastavenie MPR lines (roviny a orientácia)</div>
+              </div>
+            </>
+          )
+        }
+      />
       <div className="h-full min-h-0 overflow-auto border-r border-white/10 p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -577,7 +952,10 @@ export default function TestingMeasuringPage() {
                     "w-full rounded-xl border border-white/10 bg-black/10 p-3 text-left hover:bg-white/[0.06] transition " +
                     (idx === stepIndex ? "ring-2 ring-white/10" : "")
                   }
-                  onClick={() => setStepIndex(idx)}
+                  onClick={() => {
+                    setStepIndex(idx);
+                    void loadCaseDataset();
+                  }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-sm font-semibold text-zinc-100">{c.title}</div>
@@ -617,6 +995,14 @@ export default function TestingMeasuringPage() {
 
               <button className={btn} onClick={evalCandidate} disabled={!taskStarted || isLoading}>
                 Submit
+              </button>
+
+              <button className={btn} onClick={() => setShowHint(true)} disabled={isLoading}>
+                Hint
+              </button>
+
+              <button className={btn} onClick={clearMeasurement} disabled={!candidate || isLoading}>
+                Zmazať meranie
               </button>
 
               {author ? (
@@ -737,8 +1123,8 @@ export default function TestingMeasuringPage() {
                     onChange={(e) => onSelectSeries(e.target.value)}
                   >
                     {seriesList.map((s) => (
-                            <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
-                              {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
+                      <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
+                        {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
                       </option>
                     ))}
                   </select>

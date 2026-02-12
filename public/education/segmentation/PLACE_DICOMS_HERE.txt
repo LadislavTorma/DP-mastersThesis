@@ -1,8 +1,0 @@
-Put your datasets here as ZIP files:
-
-- step1.zip
-- step2.zip
-- step3.zip
-
-They will be auto-loaded by the Segmentation testing page:
-/education/testing/segmentation

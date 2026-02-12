@@ -6,6 +6,11 @@ export type StoredReference = {
   unit: string;
   pointsWorld?: number[][];
   viewportOrientation?: "AXIAL" | "SAGITTAL" | "CORONAL" | "UNKNOWN";
+  mprPlanes?: {
+    viewportId: string;
+    origin: number[] | null;
+    normal: number[] | null;
+  }[];
 };
 
 export type ReferenceMap = Record<string, Record<string, StoredReference>>;
