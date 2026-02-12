@@ -67,6 +67,7 @@ export default function Viewport({
   onActivated,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const defaultOptionsRef = useRef(defaultOptions);
 
   const [playCine, setPlayCine] = useState(false);
   const [cineFps, setCineFps] = useState(24);
@@ -181,7 +182,7 @@ export default function Viewport({
       viewportId,
       type: viewportType,
       element: elem,
-      defaultOptions,
+      defaultOptions: defaultOptionsRef.current,
     };
 
     const renderingEngine =
@@ -230,7 +231,6 @@ export default function Viewport({
     imageIds,
     presetId,
     imageIndex,
-    defaultOptions,
   ]);
 
   const onChangeCinePlay = () => {
