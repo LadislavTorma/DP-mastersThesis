@@ -16,6 +16,7 @@ import {
 } from "../viewer/study/studyManager";
 
 import TestingMeasuringToolbar from "./TestingMeasuringToolbar";
+import TestingHelpModal from "./TestingHelpModal";
 import { MEASURING_TEST } from "./measuringTest/measuringTestConfig";
 import {
   clearReferences,
@@ -273,6 +274,8 @@ type StepResult = {
   message?: string;
 };
 
+type HelpMode = "intro" | "hint" | "result";
+
 // Tool group pre MPR (volume) s MPR lines + meracie nástroje.
 const MEASURING_VOLUME_TOOLGROUP = {
   toolGroupId: "MEASURING_VOLUME_TOOLGROUP",
@@ -373,11 +376,30 @@ export default function TestingMeasuringPage() {
 
   const [taskStarted, setTaskStarted] = useState(false);
   const [candidate, setCandidate] = useState<MeasurementCandidate | null>(null);
+  const [submittedCandidate, setSubmittedCandidate] = useState<MeasurementCandidate | null>(null);
+
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpMode, setHelpMode] = useState<HelpMode>("intro");
 
   const toolGroupsCreatedRef = useRef(false);
   const pendingAutoLoadStepRef = useRef<number | null>(null);
   const loadAbortRef = useRef<AbortController | null>(null);
   const author = useMemo(() => isAuthorMode(), []);
+
+  useEffect(() => {
+    // Show intro once per session.
+    try {
+      const key = "measuring:introSeen";
+      const seen = sessionStorage.getItem(key);
+      if (!seen) {
+        sessionStorage.setItem(key, "1");
+        setHelpMode("intro");
+        setHelpOpen(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const viewports = useMemo(() => {
     return mpr3dPrimaryLayout.map((vp) => {
@@ -489,6 +511,7 @@ export default function TestingMeasuringPage() {
 
       setTaskStarted(false);
       setCandidate(null);
+      setSubmittedCandidate(null);
     } catch (e: any) {
       // If user clicked another step mid-download, ignore abort errors.
       if (e?.name === "AbortError") return;
@@ -530,6 +553,7 @@ export default function TestingMeasuringPage() {
 
       setTaskStarted(false);
       setCandidate(null);
+      setSubmittedCandidate(null);
     } catch (e: any) {
       setError(e?.message ?? "Chyba pri nahratí súborov.");
     } finally {
@@ -547,6 +571,7 @@ export default function TestingMeasuringPage() {
     toolGroupsCreatedRef.current = false;
     setCandidate(null);
     setTaskStarted(false);
+    setSubmittedCandidate(null);
   };
 
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
@@ -620,6 +645,11 @@ export default function TestingMeasuringPage() {
       },
     }));
 
+    setSubmittedCandidate({
+      ...candidate,
+      pointsWorld: candidate.pointsWorld ? candidate.pointsWorld.map((p) => [...p]) : undefined,
+    });
+
     setTaskStarted(false);
   };
 
@@ -639,6 +669,7 @@ export default function TestingMeasuringPage() {
       unit: candidate.unit,
       pointsWorld: candidate.pointsWorld,
       viewportOrientation: candidate.viewportOrientation ?? "UNKNOWN",
+      viewportId: candidate.viewportId ?? "UNKNOWN",
     });
 
     setRefs(loadReferences(MEASURING_TEST));
@@ -664,6 +695,7 @@ export default function TestingMeasuringPage() {
     setPickedFilesCount(0);
     setError(null);
     setCandidate(null);
+    setSubmittedCandidate(null);
     setTaskStarted(false);
     toolGroupsCreatedRef.current = false;
 
@@ -676,11 +708,181 @@ export default function TestingMeasuringPage() {
 
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
 
+  const openHelp = (mode: HelpMode) => {
+    setHelpMode(mode);
+    setHelpOpen(true);
+  };
+
+  const closeHelp = () => setHelpOpen(false);
+
+  const resultCandidate = submittedCandidate ?? candidate;
+  const expectedOrientation = activeTask.requiredOrientation;
+  const actualOrientation =
+    resultCandidate?.viewportOrientation ?? normalizeViewportOrientationFromId(resultCandidate?.viewportId);
+  const orientationOk = expectedOrientation === "ANY" || actualOrientation === expectedOrientation;
+
+  const referenceValue = refForActive?.value;
+  const measuredValue =
+    stepResult.status === "submitted" && typeof stepResult.measured === "number"
+      ? stepResult.measured
+      : typeof resultCandidate?.value === "number"
+        ? resultCandidate.value
+        : undefined;
+  const valueDiff =
+    typeof measuredValue === "number" && typeof referenceValue === "number"
+      ? Math.abs(measuredValue - referenceValue)
+      : undefined;
+
+  const locationOk =
+    !!(
+      activeTask.locationToleranceMm &&
+      refForActive?.pointsWorld &&
+      resultCandidate?.pointsWorld &&
+      pointsMatchWithinTolerance(resultCandidate.pointsWorld, refForActive.pointsWorld, activeTask.locationToleranceMm)
+    );
+
+  const hasLocationCheck = !!(
+    activeTask.locationToleranceMm &&
+    refForActive?.pointsWorld &&
+    resultCandidate?.pointsWorld
+  );
+
+  const helpTitle =
+    helpMode === "intro"
+      ? "Ako pracovať s Measuring testom"
+      : helpMode === "hint"
+        ? `Hint — ${activeCase.title}`
+        : `Result — ${activeCase.title}`;
+
+  const helpSubtitle =
+    helpMode === "intro"
+      ? "Education → Testing → Measuring"
+      : `${activeTask.title}`;
+
+  const helpSection = "rounded-xl border border-white/10 bg-black/20 p-3";
+
+  const helpBody =
+    helpMode === "intro" ? (
+      <>
+        <div className={helpSection}>
+          Táto stránka je test merania (Length / CobbAngle / ROI). Máš 3 kroky (Step 1–3) a každý krok má vlastný ZIP dataset.
+        </div>
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Postup</div>
+          <div>1) Vyber Step vľavo.</div>
+          <div>2) Klikni „Načítať dataset (ZIP)“ (alebo re-load klikom na aktívny step).</div>
+          <div>3) Klikni „Start task“ a urob meranie správnym toolom.</div>
+          <div>4) Klikni „Submit“.</div>
+        </div>
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Čo sa hodnotí</div>
+          <div>- správna rovina / orientácia (ak je vyžadovaná)</div>
+          <div>- hodnota merania vs referencia (tolerancia)</div>
+          <div>- poloha merania (ak je zapnutá location tolerancia)</div>
+        </div>
+      </>
+    ) : helpMode === "hint" ? (
+      <>
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Zadanie</div>
+          <div>{activeTask.hint}</div>
+        </div>
+
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Odporúčanie</div>
+          {refForActive?.viewportId ? (
+            <div>Meraj vo viewporte: {refForActive.viewportId}</div>
+          ) : (
+            <div>Rovina merania: {activeTask.requiredOrientation}</div>
+          )}
+          <div>Tool: {activeTask.toolKey}</div>
+        </div>
+
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Hodnotenie</div>
+          <div>Hodnota: porovnáva sa s referenciou (tolerancia {activeTask.tolerance} {activeTask.unit}).</div>
+          {activeTask.locationToleranceMm ? (
+            <div>Poloha: kontroluje sa, či je meranie na správnom mieste (±{activeTask.locationToleranceMm} mm).</div>
+          ) : null}
+          <div>MPR: kontroluje sa rovina merania podľa viewportu/orientácie.</div>
+        </div>
+      </>
+    ) : (
+      <>
+        {refForActive ? null : (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+            Chýba referenčné meranie.
+          </div>
+        )}
+
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Stav</div>
+          <div>
+            {stepResult.status === "submitted" ? (
+              <span className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
+                {stepResult.passed ? "OK" : "FAIL"}
+              </span>
+            ) : (
+              <span className="text-zinc-300">Neodovzdané</span>
+            )}
+            {stepResult.message ? <span className="ml-2 text-zinc-300">{stepResult.message}</span> : null}
+          </div>
+        </div>
+
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Hodnota</div>
+          <div>Measured: {typeof measuredValue === "number" ? `${measuredValue.toFixed(2)} ${activeTask.unit}` : "n/a"}</div>
+          <div>Reference: {typeof referenceValue === "number" ? `${referenceValue.toFixed(2)} ${activeTask.unit}` : "n/a"}</div>
+          <div>Diff: {typeof valueDiff === "number" ? `${valueDiff.toFixed(2)} ${activeTask.unit}` : "n/a"}</div>
+          <div>Tolerancia: {activeTask.tolerance} {activeTask.unit}</div>
+        </div>
+
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Rovina / viewport</div>
+          <div>
+            Expected: {expectedOrientation} | Actual: {actualOrientation ?? "UNKNOWN"} |{" "}
+            <span className={orientationOk ? "text-emerald-200" : "text-red-200"}>
+              {orientationOk ? "OK" : "FAIL"}
+            </span>
+          </div>
+          {refForActive?.viewportId ? <div>Referencia viewportId: {refForActive.viewportId}</div> : null}
+        </div>
+
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">Poloha</div>
+          {hasLocationCheck ? (
+            <div className={locationOk ? "text-emerald-200" : "text-red-200"}>
+              {locationOk ? "OK" : "FAIL"} (tolerancia ±{activeTask.locationToleranceMm} mm)
+            </div>
+          ) : (
+            <div className="text-zinc-300">Bez kontroly polohy.</div>
+          )}
+        </div>
+
+        <div className={helpSection + " grid gap-2"}>
+          <div className="font-semibold text-zinc-100">MPR viewports</div>
+          <div className={expectedOrientation === "AXIAL" ? "text-emerald-200" : "text-zinc-300"}>CT_AXIAL</div>
+          <div className={expectedOrientation === "SAGITTAL" ? "text-emerald-200" : "text-zinc-300"}>CT_SAGITTAL</div>
+          <div className={expectedOrientation === "CORONAL" ? "text-emerald-200" : "text-zinc-300"}>CT_CORONAL</div>
+        </div>
+      </>
+    );
+
   return (
-    <div
-      className={`${card} h-full min-h-0 overflow-hidden`}
-      style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
-    >
+    <>
+      <TestingHelpModal
+        open={helpOpen}
+        title={helpTitle}
+        subtitle={helpSubtitle}
+        body={helpBody}
+        onClose={closeHelp}
+        closeLabel={helpMode === "intro" ? "Rozumiem" : helpMode === "hint" ? "Zavrieť" : "Zavrieť"}
+      />
+
+      <div
+        className={`${card} h-full min-h-0 overflow-hidden`}
+        style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
+      >
       <div className="h-full min-h-0 overflow-auto border-r border-white/10 p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -758,8 +960,18 @@ export default function TestingMeasuringPage() {
           </div>
 
           <div className="mt-2 grid gap-2 rounded-xl border border-white/10 bg-black/10 p-3">
-            <div className="text-sm font-semibold text-zinc-100">
-              {activeCase.title}. {activeTask.title}
+            <div className="flex items-start justify-between gap-3">
+              <div className="text-sm font-semibold text-zinc-100">
+                {activeCase.title}. {activeTask.title}
+              </div>
+              <button
+                className={btn}
+                type="button"
+                disabled={isLoading}
+                onClick={() => openHelp(stepResult.status === "submitted" ? "result" : "hint")}
+              >
+                {stepResult.status === "submitted" ? "Result" : "Hint"}
+              </button>
             </div>
             <div className="text-xs text-zinc-400">{activeTask.hint}</div>
 
@@ -839,7 +1051,7 @@ export default function TestingMeasuringPage() {
                   <div className="mt-1 text-xs text-zinc-100">
                     {refForActive.value.toFixed(2)} {activeTask.unit}
                     <span className="ml-2 text-zinc-400">
-                      ({refForActive.toolKey}, {refForActive.viewportOrientation ?? "UNKNOWN"})
+                      ({refForActive.toolKey}, {refForActive.viewportOrientation ?? "UNKNOWN"}, {refForActive.viewportId ?? "UNKNOWN"})
                     </span>
                   </div>
                 ) : (
@@ -942,6 +1154,7 @@ export default function TestingMeasuringPage() {
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

@@ -6,6 +6,7 @@ export type StoredReference = {
   unit: string;
   pointsWorld?: number[][];
   viewportOrientation?: "AXIAL" | "SAGITTAL" | "CORONAL" | "UNKNOWN";
+  viewportId?: string;
   mprPlanes?: {
     viewportId: string;
     origin: number[] | null;
