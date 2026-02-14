@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Enums, getRenderingEngine } from "@cornerstonejs/core";
-import { Enums as csToolsEnums, annotation } from "@cornerstonejs/tools";
+import { Enums as csToolsEnums } from "@cornerstonejs/tools";
 import { eventTarget } from "@cornerstonejs/core";
 
 import DynamicLayout from "../viewer/DCMviewer/DynamicLayout";
-import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
+import { addFile, extractImagesFromZip, handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { createToolGroup, activateTool } from "../viewer/DCMviewer/ToolService";
 import { defaultToolGroups } from "../viewer/DCMviewer/DefaultToolGroups";
 import { mpr3dPrimaryLayout } from "../viewer/DCMviewer/mpr3dPrimaryLayout";
@@ -17,9 +16,7 @@ import {
 } from "../viewer/study/studyManager";
 
 import TestingMeasuringToolbar from "./TestingMeasuringToolbar";
-import TestingHelpModal from "./TestingHelpModal";
 import { MEASURING_TEST } from "./measuringTest/measuringTestConfig";
-import type { OrientationRequirement } from "./measuringTest/measuringTestConfig";
 import {
   clearReferences,
   downloadReferencesJson,
@@ -83,46 +80,189 @@ const normalizeOrientationKey = (
   return undefined;
 };
 
-function resolveAssetUrl(path: string) {
+function resolveAssetUrl(assetPath: string) {
+  // Pozor: ak assetPath už začína na '/', tak `/${assetPath}` vytvorí "//...",
+  // čo sa v URL resolveri správa ako scheme-relative URL (prepíše host).
   const base = import.meta.env.BASE_URL || "/";
   const baseUrl = new URL(base, window.location.origin);
-  return new URL(path, baseUrl).toString();
+  const normalized = assetPath.startsWith("/") ? assetPath.slice(1) : assetPath;
+  return new URL(normalized, baseUrl).toString();
+}
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function fetchZipBlobWithFallback(
+  url: string,
+  opts?: { signal?: AbortSignal; retries?: number }
+): Promise<{ blob: Blob; status: number; contentType: string; finalUrl: string; via: "fetch" | "xhr" }> {
+  const retries = Math.max(0, opts?.retries ?? 1);
+
+  // 1) Try fetch first (with small retry on transient ERR_FAILED / stream errors)
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const attemptUrl =
+      attempt === 0
+        ? url
+        : `${url}${url.includes("?") ? "&" : "?"}_t=${Date.now()}_${attempt}`;
+
+    try {
+      const res = await fetch(attemptUrl, { cache: "no-store", signal: opts?.signal });
+      const contentType = res.headers.get("content-type") ?? "";
+      // NOTE: reading body can still throw even when status=200
+      const blob = await res.blob();
+      return { blob, status: res.status, contentType, finalUrl: attemptUrl, via: "fetch" };
+    } catch (e) {
+      lastError = e;
+      // if aborted, don't retry
+      if (opts?.signal?.aborted) throw e;
+      if (attempt < retries) await sleep(250);
+    }
+  }
+
+  // 2) XHR fallback (can be more reliable on some Windows/Chromium edge cases)
+  return await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let lastLoaded = 0;
+    let lastTotal = 0;
+    let startedAt = 0;
+
+    const onAbort = () => {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore
+      }
+    };
+
+    if (opts?.signal) {
+      if (opts.signal.aborted) {
+        reject(lastError ?? new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    xhr.open("GET", url, true);
+    xhr.responseType = "blob";
+    xhr.timeout = 120_000;
+
+    xhr.onloadstart = () => {
+      startedAt = performance.now();
+    };
+
+    xhr.onprogress = (evt) => {
+      if (typeof evt.loaded === "number") lastLoaded = evt.loaded;
+      if (typeof evt.total === "number") lastTotal = evt.total;
+      // Keep this lightweight; we print summary on error/finish.
+    };
+
+    xhr.onload = () => {
+      if (opts?.signal) opts.signal.removeEventListener("abort", onAbort);
+      const status = xhr.status;
+      const contentType = xhr.getResponseHeader("content-type") ?? "";
+      const contentLengthHeader = xhr.getResponseHeader("content-length");
+      const expectedBytes = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+      const blob = xhr.response;
+      if (status >= 200 && status < 300 && blob instanceof Blob) {
+        // If server reported length, check it matches.
+        if (Number.isFinite(expectedBytes) && blob.size > 0 && blob.size !== expectedBytes) {
+          reject(
+            new Error(
+              `XHR downloaded incomplete body (got=${blob.size}B, expected=${expectedBytes}B, progressLoaded=${lastLoaded}B, progressTotal=${lastTotal}B)`
+            )
+          );
+          return;
+        }
+        resolve({ blob, status, contentType, finalUrl: url, via: "xhr" });
+      } else {
+        reject(
+          new Error(
+            `XHR failed (status=${status}, contentType=${contentType || "n/a"}, loaded=${lastLoaded}B, total=${lastTotal}B, ms=${startedAt ? Math.round(performance.now() - startedAt) : "n/a"}). ${lastError instanceof Error ? lastError.message : ""}`
+          )
+        );
+      }
+    };
+
+    xhr.onabort = () => {
+      if (opts?.signal) opts.signal.removeEventListener("abort", onAbort);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+
+    xhr.ontimeout = () => {
+      if (opts?.signal) opts.signal.removeEventListener("abort", onAbort);
+      reject(
+        new Error(
+          `XHR timeout while downloading ZIP (loaded=${lastLoaded}B, total=${lastTotal}B, ms=${startedAt ? Math.round(performance.now() - startedAt) : "n/a"})`
+        )
+      );
+    };
+
+    xhr.onerror = () => {
+      if (opts?.signal) opts.signal.removeEventListener("abort", onAbort);
+      // Note: XHR will also fire error on some aborted/connection-reset scenarios;
+      // caller treats AbortError separately.
+      reject(
+        new Error(
+          `XHR network error while downloading ZIP (loaded=${lastLoaded}B, total=${lastTotal}B, ms=${startedAt ? Math.round(performance.now() - startedAt) : "n/a"})`
+        )
+      );
+    };
+
+    xhr.send();
+  });
+}
+
+async function loadZipViaServerSideEntries(
+  zipAssetPath: string,
+  opts?: { signal?: AbortSignal }
+): Promise<string[]> {
+  const zipRel = zipAssetPath.startsWith("/") ? zipAssetPath.slice(1) : zipAssetPath;
+  const indexUrl = new URL(`/__zip_index__/${zipRel}`, window.location.origin).toString();
+
+  const indexRes = await fetch(indexUrl, { cache: "no-store", signal: opts?.signal });
+  if (!indexRes.ok) {
+    throw new Error(`ZIP index failed (HTTP ${indexRes.status})`);
+  }
+
+  const names = (await indexRes.json()) as string[];
+  if (!Array.isArray(names) || names.length === 0) {
+    throw new Error("ZIP index is empty");
+  }
+
+  // Fetch entries as individual small blobs and add them as DICOM files.
+  // Keep concurrency modest to avoid stressing the dev server.
+  const concurrency = 6;
+  let nextIndex = 0;
+  const allImageIds: string[] = [];
+
+  const worker = async () => {
+    while (true) {
+      if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      const i = nextIndex++;
+      if (i >= names.length) return;
+      const name = names[i];
+      const fileUrl = new URL(
+        `/__zip_file__/${zipRel}?name=${encodeURIComponent(name)}`,
+        window.location.origin
+      ).toString();
+
+      const res = await fetch(fileUrl, { cache: "no-store", signal: opts?.signal });
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      const f = new File([blob], name, { type: "" });
+      const ids = await addFile(f);
+      if (ids?.length) allImageIds.push(...ids);
+    }
+  };
+
+  const workers = Array.from({ length: concurrency }, () => worker());
+  await Promise.all(workers);
+  return allImageIds;
 }
 
 type StepStatus = "todo" | "inProgress" | "submitted";
-
-type DebugBreakdown = {
-  valueCheck?: {
-    ok: boolean;
-    measured: number;
-    reference?: number;
-    diff?: number;
-    tolerance: number;
-    unit: string;
-    range?: { min: number; max: number };
-  };
-  orientationCheck?: {
-    ok: boolean;
-    expected: OrientationRequirement;
-    actual?: string;
-  };
-  locationCheck?: {
-    ok: boolean;
-    toleranceMm: number;
-  };
-  mprPlanes?: {
-    current: {
-      viewportId: string;
-      origin: number[] | null;
-      normal: number[] | null;
-    }[];
-    reference?: {
-      viewportId: string;
-      origin: number[] | null;
-      normal: number[] | null;
-    }[];
-  };
-};
 
 type StepResult = {
   status: StepStatus;
@@ -131,7 +271,6 @@ type StepResult = {
   unit?: string;
   passed?: boolean;
   message?: string;
-  debugBreakdown?: DebugBreakdown;
 };
 
 // Tool group pre MPR (volume) s MPR lines + meracie nástroje.
@@ -217,7 +356,6 @@ function isAuthorMode(): boolean {
 }
 
 export default function TestingMeasuringPage() {
-  const navigate = useNavigate();
   const [stepIndex, setStepIndex] = useState<number>(0);
   const activeCase = MEASURING_TEST.cases[stepIndex];
   const activeTask = activeCase.tasks[0];
@@ -235,10 +373,10 @@ export default function TestingMeasuringPage() {
 
   const [taskStarted, setTaskStarted] = useState(false);
   const [candidate, setCandidate] = useState<MeasurementCandidate | null>(null);
-  const [showHelp, setShowHelp] = useState(true);
-  const [showHint, setShowHint] = useState(false);
 
   const toolGroupsCreatedRef = useRef(false);
+  const pendingAutoLoadStepRef = useRef<number | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
   const author = useMemo(() => isAuthorMode(), []);
 
   const viewports = useMemo(() => {
@@ -249,34 +387,7 @@ export default function TestingMeasuringPage() {
   }, []);
 
   useEffect(() => {
-    const ensureReferences = async () => {
-      const existing = loadReferences(MEASURING_TEST);
-      if (existing && Object.keys(existing).length > 0) {
-        setRefs(existing);
-        return;
-      }
-
-      try {
-        const url = resolveAssetUrl("references/measuring_exam_1.references.json");
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) {
-          setRefs(existing);
-          return;
-        }
-
-        const blob = await res.blob();
-        const file = new File([blob], "measuring_exam_1.references.json", {
-          type: "application/json",
-        });
-
-        await importReferencesJsonFile(MEASURING_TEST, file);
-        setRefs(loadReferences(MEASURING_TEST));
-      } catch {
-        setRefs(existing);
-      }
-    };
-
-    void ensureReferences();
+    setRefs(loadReferences(MEASURING_TEST));
   }, []);
 
   useEffect(() => {
@@ -310,27 +421,61 @@ export default function TestingMeasuringPage() {
     setIsLoading(true);
 
     try {
-      const url = activeCase.assetPath;
-      console.log("resolvedZipUrl:", url);
+      // Abort any in-flight download to avoid overlapping large ZIP transfers.
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
 
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) {
-        throw new Error(
-          `Dataset sa nenašiel (${res.status}). Skontroluj, či existuje ${activeCase.assetPath} v public priečinku.`
-        );
+      const url = resolveAssetUrl(activeCase.assetPath);
+      console.groupCollapsed("[Measuring] loadCaseDataset");
+      console.log("assetPath", activeCase.assetPath);
+      console.log("resolvedUrl", url);
+
+      let ids: string[] = [];
+
+      try {
+        const { blob, status, contentType, finalUrl, via } = await fetchZipBlobWithFallback(url, {
+          signal: controller.signal,
+          retries: 2,
+        });
+
+        console.log("downloadVia", via);
+        console.log("finalUrl", finalUrl);
+        console.log("httpStatus", status);
+        console.log("contentType", contentType);
+        console.log("blobSizeBytes", blob.size);
+
+        if (status < 200 || status >= 300) {
+          throw new Error(
+            `Dataset sa nenašiel (${status}). Skontroluj, či existuje ${activeCase.assetPath} v public priečinku.`
+          );
+        }
+
+        if (contentType.includes("text/html")) {
+          throw new Error(
+            `Server vrátil HTML namiesto ZIPu (${finalUrl}). Skontroluj, či súbor existuje v public a či sa správne servuje.`
+          );
+        }
+
+        const file = new File([blob], `${activeCase.caseId}.zip`, { type: "application/zip" });
+
+        // Rýchla diagnostika: koľko súborov je v ZIPe.
+        try {
+          const extracted = await extractImagesFromZip(file);
+          console.log("zipExtractedFiles", extracted.length);
+        } catch (zipErr) {
+          console.warn("zipExtractFailed", zipErr);
+        }
+
+        ids = await handleFileUpload(file);
+      } catch (zipDlErr) {
+        console.warn("zipDownloadFailed_switchingToServerSideEntries", zipDlErr);
+        // Dev-server fallback: serve individual ZIP entries as small files.
+        ids = await loadZipViaServerSideEntries(activeCase.assetPath, { signal: controller.signal });
       }
 
-      const contentType = res.headers.get("content-type") ?? "";
-      if (contentType.includes("text/html")) {
-        console.warn("Server returned HTML instead of ZIP", { url: res.url ?? url, contentType });
-        throw new Error(
-          `Server vrátil HTML namiesto ZIPu. Skontroluj, či súbor existuje v public a či sa správne servuje.`
-        );
-      }
-      const blob = await res.blob();
-      const file = new File([blob], `${activeCase.caseId}.zip`, { type: "application/zip" });
-
-      const ids = await handleFileUpload(file);
+      console.log("imageIds", ids?.length ?? 0);
+      console.groupEnd();
       if (!ids?.length) throw new Error("Dataset je prázdny alebo sa nedal spracovať.");
 
       const index = buildSeriesIndex(ids);
@@ -345,9 +490,17 @@ export default function TestingMeasuringPage() {
       setTaskStarted(false);
       setCandidate(null);
     } catch (e: any) {
+      // If user clicked another step mid-download, ignore abort errors.
+      if (e?.name === "AbortError") return;
+      try {
+        console.groupEnd();
+      } catch {
+        // ignore
+      }
       setError(e?.message ?? "Chyba pri načítaní datasetu.");
     } finally {
       setIsLoading(false);
+      loadAbortRef.current = null;
     }
   };
 
@@ -397,7 +550,7 @@ export default function TestingMeasuringPage() {
   };
 
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
-  const stepResult: StepResult = results[stepKey] ?? { status: "todo", tries: 0 };
+  const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
 
   const startTask = () => {
     setTaskStarted(true);
@@ -420,50 +573,16 @@ export default function TestingMeasuringPage() {
       return;
     }
 
-    console.groupCollapsed("[MEASURING_TEST] evaluate submission");
-    console.log("caseId:", activeCase.caseId);
-    console.log("taskId:", activeTask.taskId);
-    console.log("toolKey:", activeTask.toolKey);
-    console.log("valueKind:", activeTask.valueKind);
-    console.log("requiredOrientation:", activeTask.requiredOrientation);
-    console.log("tolerance:", activeTask.tolerance, activeTask.unit);
-    console.log("locationToleranceMm:", activeTask.locationToleranceMm ?? "n/a");
-    console.log("measured:", {
-      value: candidate.value,
-      unit: candidate.unit,
-      toolKey: candidate.toolKey,
-      viewportId: candidate.viewportId,
-      orientation: candidate.viewportOrientation ?? "UNKNOWN",
-      pointsWorld: candidate.pointsWorld ?? null,
-    });
-
-    const getMprPlanes = () => {
-      const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
-      if (!renderingEngine) return null;
-      const planeIds = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"] as const;
-      return planeIds.map((id) => {
-        const vp: any = renderingEngine.getViewport(id);
-        const camera = vp?.getCamera?.();
-        return {
-          viewportId: id,
-          origin: camera?.focalPoint ?? null,
-          normal: camera?.viewPlaneNormal ?? null,
-        };
-      });
-    };
-
-    const mprPlanesCurrent = getMprPlanes();
-    console.log("mprPlanes:", mprPlanesCurrent ?? "renderingEngine not found");
-
     const currentRefs = loadReferences(MEASURING_TEST);
     const ref = currentRefs?.[activeCase.caseId]?.[activeTask.taskId];
-    console.log("reference:", ref ?? "none");
+
+    if (!ref && !author) {
+      setError("Chýba referencia. Otvor stránku s ?author=1 a ulož referenciu, alebo importuj JSON.");
+      return;
+    }
 
     let passed = true;
     let msg = "OK";
-    let orientationCheck: DebugBreakdown["orientationCheck"] | undefined;
-    let valueCheck: DebugBreakdown["valueCheck"] | undefined;
-    let locationCheck: DebugBreakdown["locationCheck"] | undefined;
 
     if (activeTask.requiredOrientation !== "ANY") {
       const actual = candidate.viewportOrientation ?? normalizeViewportOrientationFromId(candidate.viewportId);
@@ -471,75 +590,23 @@ export default function TestingMeasuringPage() {
         passed = false;
         msg = `Zlá rovina. Očakáva sa ${activeTask.requiredOrientation}, meral si ${actual}.`;
       }
-      orientationCheck = {
-        ok: actual === activeTask.requiredOrientation,
-        expected: activeTask.requiredOrientation,
-        actual,
-      };
-      console.log("orientationCheck:", {
-        expected: activeTask.requiredOrientation,
-        actual,
-        passed,
-      });
     }
 
     if (passed && ref) {
       const diff = Math.abs(candidate.value - ref.value);
-      const ok = diff <= activeTask.tolerance;
-      valueCheck = {
-        ok,
-        measured: candidate.value,
-        reference: ref.value,
-        diff,
-        tolerance: activeTask.tolerance,
-        unit: activeTask.unit,
-        range: { min: ref.value - activeTask.tolerance, max: ref.value + activeTask.tolerance },
-      };
-      console.log("valueCheck:", {
-        measured: candidate.value,
-        reference: ref.value,
-        diff,
-        tolerance: activeTask.tolerance,
-        unit: activeTask.unit,
-      });
-      if (!ok) {
+      if (diff > activeTask.tolerance) {
         passed = false;
         msg = `Mimo tolerancie. Rozdiel ${diff.toFixed(2)} ${activeTask.unit}, tolerancia ${activeTask.tolerance} ${activeTask.unit}.`;
       }
 
       if (passed && activeTask.locationToleranceMm && ref.pointsWorld && candidate.pointsWorld) {
         const ok = pointsMatchWithinTolerance(candidate.pointsWorld, ref.pointsWorld, activeTask.locationToleranceMm);
-        locationCheck = {
-          ok,
-          toleranceMm: activeTask.locationToleranceMm,
-        };
-        console.log("locationCheck:", {
-          ok,
-          toleranceMm: activeTask.locationToleranceMm,
-          candidatePointsWorld: candidate.pointsWorld,
-          referencePointsWorld: ref.pointsWorld,
-        });
         if (!ok) {
           passed = false;
           msg = `Meranie je pravdepodobne na inom mieste. Skús kliknúť bližšie k cieľu.`;
         }
       }
     }
-
-    if (passed && !ref) {
-      msg = author
-        ? "Bez referencie (author) — môžeš ju uložiť cez Save reference."
-        : "OK (bez referencie)";
-      valueCheck = {
-        ok: true,
-        measured: candidate.value,
-        tolerance: activeTask.tolerance,
-        unit: activeTask.unit,
-      };
-    }
-
-    console.log("result:", { passed, message: msg });
-    console.groupEnd();
 
     setResults((prev) => ({
       ...prev,
@@ -550,51 +617,10 @@ export default function TestingMeasuringPage() {
         unit: candidate.unit,
         passed,
         message: msg,
-        debugBreakdown: {
-          valueCheck,
-          orientationCheck,
-          locationCheck,
-          mprPlanes: mprPlanesCurrent
-            ? {
-                current: mprPlanesCurrent,
-                reference: ref?.mprPlanes,
-              }
-            : undefined,
-        },
       },
     }));
 
     setTaskStarted(false);
-    setShowHint(true);
-  };
-
-  const clearMeasurement = () => {
-    const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
-    let removed = false;
-
-    if (candidate?.annotationUID) {
-      annotation.state.removeAnnotation(candidate.annotationUID);
-      removed = true;
-    } else if (renderingEngine && candidate?.viewportId && candidate?.toolKey) {
-      const vp: any = renderingEngine.getViewport(candidate.viewportId);
-      const element = vp?.element as HTMLDivElement | undefined;
-      if (element) {
-        const anns = annotation.state.getAnnotations(candidate.toolKey, element) ?? [];
-        const last = anns[anns.length - 1];
-        if (last?.annotationUID) {
-          annotation.state.removeAnnotation(last.annotationUID);
-          removed = true;
-        }
-      }
-    }
-
-    if (removed && renderingEngine) {
-      const viewportIds = viewports.map((v) => v.id);
-      renderingEngine.renderViewports(viewportIds);
-    }
-
-    setCandidate(null);
-    setError(null);
   };
 
   const saveRef = () => {
@@ -607,27 +633,12 @@ export default function TestingMeasuringPage() {
       return;
     }
 
-    const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
-    const planeIds = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"] as const;
-    const mprPlanes = renderingEngine
-      ? planeIds.map((id) => {
-          const vp: any = renderingEngine.getViewport(id);
-          const camera = vp?.getCamera?.();
-          return {
-            viewportId: id,
-            origin: camera?.focalPoint ?? null,
-            normal: camera?.viewPlaneNormal ?? null,
-          };
-        })
-      : undefined;
-
     saveReference(MEASURING_TEST, activeCase.caseId, activeTask.taskId, {
       toolKey: candidate.toolKey,
       value: candidate.value,
       unit: candidate.unit,
       pointsWorld: candidate.pointsWorld,
       viewportOrientation: candidate.viewportOrientation ?? "UNKNOWN",
-      mprPlanes,
     });
 
     setRefs(loadReferences(MEASURING_TEST));
@@ -636,11 +647,13 @@ export default function TestingMeasuringPage() {
 
   const goNext = () => {
     const next = Math.min(stepIndex + 1, MEASURING_TEST.cases.length - 1);
+    pendingAutoLoadStepRef.current = next;
     setStepIndex(next);
   };
 
   const goPrev = () => {
     const prev = Math.max(stepIndex - 1, 0);
+    pendingAutoLoadStepRef.current = prev;
     setStepIndex(prev);
   };
 
@@ -653,9 +666,13 @@ export default function TestingMeasuringPage() {
     setCandidate(null);
     setTaskStarted(false);
     toolGroupsCreatedRef.current = false;
-  }, [stepIndex]);
 
-  // Dataset sa načíta až po kliknutí na úlohu.
+    // Ak užívateľ zmenil step (alebo klikol next/prev), automaticky načítaj dataset.
+    if (pendingAutoLoadStepRef.current === stepIndex) {
+      pendingAutoLoadStepRef.current = null;
+      void loadCaseDataset();
+    }
+  }, [stepIndex]);
 
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
 
@@ -664,242 +681,6 @@ export default function TestingMeasuringPage() {
       className={`${card} h-full min-h-0 overflow-hidden`}
       style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
     >
-      <TestingHelpModal
-        open={showHelp}
-        title="Ako pracovať s Measuring testom"
-        subtitle="Krátke pokyny pre úspešné vyhodnotenie merania."
-        onClose={() => setShowHelp(false)}
-        closeLabel="Zavrieť"
-        body={
-          <>
-            <ol className="list-decimal pl-5 space-y-2">
-              <li>Vyber úlohu vľavo. Dataset sa načíta automaticky.</li>
-              <li>Klikni <strong>Start task</strong> a použi správny nástroj (napr. Length).</li>
-              <li>Meraj v správnej rovine (ak je požadovaná).</li>
-              <li>Klikni <strong>Submit</strong> a skontroluj výsledok (OK/FAIL).</li>
-            </ol>
-            <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
-              Tipy: <strong>Wheel</strong> = scroll slice, <strong>Right click</strong> = Window/Level,
-              <strong> Ctrl + Wheel</strong> = Zoom, <strong>Shift + drag</strong> = MPR lines.
-            </div>
-            <div className="mt-2 flex items-center justify-between">
-              <label className="text-xs text-zinc-400">
-                <input
-                  type="checkbox"
-                  className="mr-2 align-middle"
-                  checked={!showHelp}
-                  onChange={(e) => setShowHelp(!e.target.checked)}
-                />
-                Už mi to neukazuj pri otvorení
-              </label>
-              <button className={btn} onClick={() => setShowHelp(false)}>Rozumiem</button>
-            </div>
-          </>
-        }
-      />
-
-      <TestingHelpModal
-        open={showHint}
-        title={stepResult.status === "submitted" ? `Results: ${activeTask.title}` : `Hint: ${activeTask.title}`}
-        subtitle={stepResult.status === "submitted" ? "Vyhodnotenie merania" : activeTask.hint}
-        onClose={() => setShowHint(false)}
-        closeLabel="Zavrieť"
-        body={
-          stepResult.status === "submitted" ? (
-            <>
-              <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Hodnota</div>
-                <div
-                  className={
-                    stepResult.debugBreakdown?.valueCheck?.ok ? "text-emerald-200" : "text-red-200"
-                  }
-                >
-                  {stepResult.debugBreakdown?.valueCheck?.measured?.toFixed(2)} {stepResult.unit}
-                </div>
-                {stepResult.debugBreakdown?.valueCheck?.reference !== undefined ? (
-                  <div className="text-sm text-zinc-100">
-                    Referencia: {stepResult.debugBreakdown.valueCheck.reference.toFixed(2)} {stepResult.unit}
-                  </div>
-                ) : (
-                  <div className="text-sm text-zinc-400">Referencia: n/a</div>
-                )}
-                {stepResult.debugBreakdown?.valueCheck?.diff !== undefined ? (
-                  <div className="text-sm text-zinc-100">
-                    Rozdiel: {stepResult.debugBreakdown.valueCheck.diff.toFixed(2)} {stepResult.unit}
-                  </div>
-                ) : null}
-                <div className="text-sm text-zinc-100">
-                  Tolerancia: {activeTask.tolerance} {activeTask.unit}
-                </div>
-              </div>
-
-              {activeTask.requiredOrientation !== "ANY" ? (
-                <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
-                  <div className="text-xs font-semibold text-zinc-300">Orientácia</div>
-                  <div
-                    className={
-                      stepResult.debugBreakdown?.orientationCheck?.ok ? "text-emerald-200" : "text-red-200"
-                    }
-                  >
-                    {stepResult.debugBreakdown?.orientationCheck?.actual ?? "UNKNOWN"}
-                  </div>
-                  <div className="text-sm text-zinc-100">
-                    Očakávané: {activeTask.requiredOrientation}
-                  </div>
-                </div>
-              ) : null}
-
-              {activeTask.locationToleranceMm ? (
-                <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
-                  <div className="text-xs font-semibold text-zinc-300">Poloha</div>
-                  <div
-                    className={
-                      stepResult.debugBreakdown?.locationCheck?.ok ? "text-emerald-200" : "text-red-200"
-                    }
-                  >
-                    {stepResult.debugBreakdown?.locationCheck?.ok ? "OK" : "MIMO"}
-                  </div>
-                  <div className="text-sm text-zinc-100">
-                    Tolerancia: {activeTask.locationToleranceMm} mm
-                  </div>
-                  <div
-                    className={
-                      stepResult.debugBreakdown?.locationCheck?.ok ? "text-emerald-200" : "text-red-200"
-                    }
-                  >
-                    Candidate: {candidate?.pointsWorld ? candidate.pointsWorld.map((p) => p.map((v) => v.toFixed(2)).join(", ")).join(" | ") : "n/a"}
-                  </div>
-                  <div
-                    className={
-                      stepResult.debugBreakdown?.locationCheck?.ok ? "text-emerald-200" : "text-red-200"
-                    }
-                  >
-                    Reference: {refForActive?.pointsWorld ? refForActive.pointsWorld.map((p) => p.map((v) => v.toFixed(2)).join(", ")).join(" | ") : "n/a"}
-                  </div>
-                </div>
-              ) : null}
-
-              {stepResult.debugBreakdown?.mprPlanes?.current ? (
-                <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
-                  <div className="text-xs font-semibold text-zinc-300">MPR roviny</div>
-                  {stepResult.debugBreakdown.mprPlanes.current.map((p) => {
-                    const refPlane = stepResult.debugBreakdown?.mprPlanes?.reference?.find(
-                      (r) => r.viewportId === p.viewportId
-                    );
-                    const expectedViewportId =
-                      activeTask.requiredOrientation === "AXIAL"
-                        ? "CT_AXIAL"
-                        : activeTask.requiredOrientation === "SAGITTAL"
-                          ? "CT_SAGITTAL"
-                          : activeTask.requiredOrientation === "CORONAL"
-                            ? "CT_CORONAL"
-                            : null;
-                    const isExpectedPlane = expectedViewportId === p.viewportId;
-                    const originDiff =
-                      p.origin && refPlane?.origin
-                        ? Math.sqrt(
-                            Math.pow(p.origin[0] - refPlane.origin[0], 2) +
-                              Math.pow(p.origin[1] - refPlane.origin[1], 2) +
-                              Math.pow(p.origin[2] - refPlane.origin[2], 2)
-                          )
-                        : undefined;
-                    const normalDot =
-                      p.normal && refPlane?.normal
-                        ? p.normal[0] * refPlane.normal[0] +
-                          p.normal[1] * refPlane.normal[1] +
-                          p.normal[2] * refPlane.normal[2]
-                        : undefined;
-                    const normalAngleDeg =
-                      typeof normalDot === "number"
-                        ? (Math.acos(Math.min(1, Math.max(-1, normalDot))) * 180) / Math.PI
-                        : undefined;
-
-                    const originOk = originDiff === undefined ? true : originDiff <= 1;
-                    const normalOk = normalAngleDeg === undefined ? true : normalAngleDeg <= 1;
-
-                    return (
-                      <div key={p.viewportId} className="text-xs text-zinc-200">
-                        <div
-                          className={
-                            "text-[11px] " +
-                            (isExpectedPlane ? "text-emerald-200 font-semibold" : "text-zinc-400")
-                          }
-                        >
-                          {p.viewportId}
-                        </div>
-                        <div className="mt-1 text-[12px]">
-                          Origin: {p.origin ? p.origin.map((v) => v.toFixed(2)).join(", ") : "n/a"}
-                        </div>
-                        <div className="text-[12px]">
-                          Normal: {p.normal ? p.normal.map((v) => v.toFixed(3)).join(", ") : "n/a"}
-                        </div>
-                        {refPlane ? (
-                          <div className="mt-1 text-[12px] text-zinc-300">
-                            Ref origin: {refPlane.origin ? refPlane.origin.map((v) => v.toFixed(2)).join(", ") : "n/a"}
-                          </div>
-                        ) : (
-                          <div className="mt-1 text-[12px] text-zinc-400">Referencia: n/a</div>
-                        )}
-                        {originDiff !== undefined ? (
-                          <div className={originOk ? "text-emerald-200" : "text-red-200"}>
-                            Origin diff: {originDiff.toFixed(2)} mm (tol 1mm)
-                          </div>
-                        ) : null}
-                        {normalAngleDeg !== undefined ? (
-                          <div className={normalOk ? "text-emerald-200" : "text-red-200"}>
-                            Normal diff: {normalAngleDeg.toFixed(2)}° (tol 1°)
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <div className="rounded-xl border border-white/10 bg-black/20 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Zadanie úlohy</div>
-                <div className="mt-1 text-sm text-zinc-100">
-                  Zmeraj požadovanú štruktúru v zadanom reze a potvrď výsledok.
-                  Postupuj presne podľa cieľovej oblasti a používaj správny nástroj.
-                  Presnosť merania ovplyvňuje aj nastavenie rezov (MPR lines).
-                </div>
-              </div>
-
-              <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Požiadavky</div>
-                <div className="text-sm text-zinc-100">
-                  Rovina merania: {activeTask.requiredOrientation}
-                </div>
-                <div className="text-sm text-zinc-100">
-                  Tolerancia: {activeTask.tolerance} {activeTask.unit}
-                </div>
-                <div className="text-sm text-zinc-100">
-                  Tolerancia MPR lines: 1 mm / 1° (hodnotí sa aj nastavenie MPR rovín)
-                </div>
-                {activeTask.locationToleranceMm ? (
-                  <div className="text-sm text-zinc-100">
-                    Tolerancia polohy: {activeTask.locationToleranceMm} mm
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Hodnotené parametre</div>
-                <div className="text-sm text-zinc-100">Typ hodnoty: {activeTask.valueKind}</div>
-                <div className="text-sm text-zinc-100">Jednotka: {activeTask.unit}</div>
-                {activeTask.locationToleranceMm ? (
-                  <div className="text-sm text-zinc-100">Poloha merania (v mm)</div>
-                ) : (
-                  <div className="text-sm text-zinc-100">Poloha merania sa nevyhodnocuje</div>
-                )}
-                <div className="text-sm text-zinc-100">Nastavenie MPR lines (roviny a orientácia)</div>
-              </div>
-            </>
-          )
-        }
-      />
       <div className="h-full min-h-0 overflow-auto border-r border-white/10 p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -952,9 +733,16 @@ export default function TestingMeasuringPage() {
                     "w-full rounded-xl border border-white/10 bg-black/10 p-3 text-left hover:bg-white/[0.06] transition " +
                     (idx === stepIndex ? "ring-2 ring-white/10" : "")
                   }
+                  disabled={isLoading}
                   onClick={() => {
+                    if (isLoading) return;
+                    // Klik na aktuálny step = reload datasetu (užitočné pri debugovaní / keď fetch zlyhá).
+                    if (idx === stepIndex) {
+                      void loadCaseDataset();
+                      return;
+                    }
+                    pendingAutoLoadStepRef.current = idx;
                     setStepIndex(idx);
-                    void loadCaseDataset();
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -976,6 +764,10 @@ export default function TestingMeasuringPage() {
             <div className="text-xs text-zinc-400">{activeTask.hint}</div>
 
             <div className="mt-2 grid gap-2">
+              <button className={btn} onClick={loadCaseDataset} disabled={isLoading}>
+                Načítať dataset (ZIP)
+              </button>
+
               <div className="grid grid-cols-2 gap-2">
                 <button className={btn} onClick={goPrev} disabled={stepIndex === 0}>
                   Predošlé
@@ -995,14 +787,6 @@ export default function TestingMeasuringPage() {
 
               <button className={btn} onClick={evalCandidate} disabled={!taskStarted || isLoading}>
                 Submit
-              </button>
-
-              <button className={btn} onClick={() => setShowHint(true)} disabled={isLoading}>
-                Hint
-              </button>
-
-              <button className={btn} onClick={clearMeasurement} disabled={!candidate || isLoading}>
-                Zmazať meranie
               </button>
 
               {author ? (
@@ -1123,20 +907,13 @@ export default function TestingMeasuringPage() {
                     onChange={(e) => onSelectSeries(e.target.value)}
                   >
                     {seriesList.map((s) => (
-                      <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
-                        {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
+                            <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
+                              {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
                       </option>
                     ))}
                   </select>
                 </div>
               ) : null}
-
-              <button
-                className={btn + " mt-4"}
-                onClick={() => navigate("/education/testing")}
-              >
-                Ukončiť testovanie
-              </button>
             </div>
           </div>
         </div>

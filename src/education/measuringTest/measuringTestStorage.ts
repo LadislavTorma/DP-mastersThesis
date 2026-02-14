@@ -56,9 +56,26 @@ export function downloadReferencesJson(test: MeasuringTestDefinition) {
   URL.revokeObjectURL(a.href);
 }
 
-export async function importReferencesJsonFile(test: MeasuringTestDefinition, file: File) {
+export async function importReferencesJsonFile(
+  test: MeasuringTestDefinition,
+  file: File
+) {
   const txt = await file.text();
   const parsed = JSON.parse(txt);
   if (!parsed || typeof parsed !== "object") throw new Error("Neplatný JSON formát.");
   localStorage.setItem(storageKey(test.testId), JSON.stringify(parsed, null, 2));
 }
+
+export type ReferenceEntry = {
+  toolKey: string;
+  value: number;
+  unit: string;
+  pointsWorld?: number[][];
+  viewportOrientation?: string;
+  viewportId?: string;
+  mprPlanes?: {
+    viewportId: string;
+    origin: number[] | null;
+    normal: number[] | null;
+  }[];
+};
