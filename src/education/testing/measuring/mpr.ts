@@ -1,0 +1,85 @@
+import { Enums, getRenderingEngine } from "@cornerstonejs/core";
+
+export type MprPlane = {
+  viewportId: string;
+  origin: number[] | null;
+  normal: number[] | null;
+};
+
+const toVec = (v: any): number[] | null => {
+  if (!v) return null;
+  if (Array.isArray(v) && v.length >= 3) return [Number(v[0]), Number(v[1]), Number(v[2])];
+  if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+    return [Number(v.x), Number(v.y), Number(v.z)];
+  }
+  return null;
+};
+
+const normalize = (v: number[]): number[] => {
+  const len = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  if (!len) return [0, 0, 0];
+  return [v[0] / len, v[1] / len, v[2] / len];
+};
+
+export function readMprPlanes(
+  renderingEngineId: string | undefined,
+  viewports: any[]
+): MprPlane[] | undefined {
+  if (!renderingEngineId) return undefined;
+  const re = getRenderingEngine(renderingEngineId);
+  if (!re) return undefined;
+
+  const planes: MprPlane[] = [];
+  for (const vp of viewports ?? []) {
+    const viewportId = (vp as any)?.id ?? (vp as any)?.viewportId;
+    if (!viewportId) continue;
+    if ((vp as any)?.viewportType === Enums.ViewportType.VOLUME_3D) continue;
+
+    const viewport = re.getViewport(viewportId as string) as any;
+    const camera = viewport?.getCamera?.() as any;
+
+    const viewPlaneOrigin = toVec(camera?.viewPlaneOrigin);
+    const focalPoint = toVec(camera?.focalPoint);
+    const origin = viewPlaneOrigin ?? focalPoint;
+
+    const viewPlaneNormal = toVec(camera?.viewPlaneNormal);
+    const position = toVec(camera?.position);
+    const normal =
+      viewPlaneNormal ??
+      (position && focalPoint
+        ? normalize([focalPoint[0] - position[0], focalPoint[1] - position[1], focalPoint[2] - position[2]])
+        : null);
+
+    planes.push({ viewportId: String(viewportId), origin, normal });
+  }
+
+  return planes.length ? planes : undefined;
+}
+
+export function formatPoint(pt?: number[] | null): string {
+  if (!pt || pt.length < 3) return "n/a";
+  return `[${pt[0].toFixed(2)}, ${pt[1].toFixed(2)}, ${pt[2].toFixed(2)}]`;
+}
+
+export function formatPoints(pts?: number[][]): string {
+  if (!pts || !pts.length) return "n/a";
+  return pts.map((p) => formatPoint(p)).join(" ");
+}
+
+export function originDiffMm(a?: number[] | null, b?: number[] | null): number | null {
+  if (!a || !b || a.length < 3 || b.length < 3) return null;
+  const dx = a[0] - b[0];
+  const dy = a[1] - b[1];
+  const dz = a[2] - b[2];
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+export function normalDiffDeg(a?: number[] | null, b?: number[] | null): number | null {
+  if (!a || !b || a.length < 3 || b.length < 3) return null;
+  const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const magA = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  const magB = Math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+  if (!magA || !magB) return null;
+  const cos = Math.min(1, Math.max(-1, dot / (magA * magB)));
+  return (Math.acos(cos) * 180) / Math.PI;
+}

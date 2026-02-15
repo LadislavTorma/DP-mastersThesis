@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as csTools from "@cornerstonejs/tools";
-import { Enums, getRenderingEngine } from "@cornerstonejs/core";
 
 import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { activateTool } from "../viewer/DCMviewer/ToolService";
@@ -21,18 +20,17 @@ import { useTestingHelpModal } from "./testing/core/useTestingHelpModal";
 
 import { MEASURING_TEST, MEASURING_TEST_CONFIG } from "./testing/measuring/measuringConfig";
 import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measuring/MeasuringToolset";
-import { evaluateMeasuringCandidate } from "./testing/measuring/measuringEvaluation";
-import {
-  pointsMatchWithinTolerance,
-  type MeasurementCandidate,
-} from "./testing/measuring/measuringCandidate";
+import type { MeasurementCandidate } from "./testing/measuring/measuringCandidate";
+import MeasuringHintPanel from "./testing/measuring/MeasuringHintPanel";
+import MeasuringResultPanel from "./testing/measuring/MeasuringResultPanel";
+import { readMprPlanes } from "./testing/measuring/mpr";
+import { useMeasuringSession, type StepResult } from "./testing/measuring/useMeasuringSession";
 
 import {
   clearReferences,
   downloadReferencesJson,
   importReferencesJsonFile,
   loadReferences,
-  saveReference,
   type ReferenceMap,
 } from "./measuringTest/measuringTestStorage";
 
@@ -40,17 +38,6 @@ const card =
   "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
 const field =
   "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
-
-type StepStatus = "todo" | "inProgress" | "submitted";
-
-type StepResult = {
-  status: StepStatus;
-  tries: number;
-  measured?: number;
-  unit?: string;
-  passed?: boolean;
-  message?: string;
-};
 
 function getInitialResults(): Record<string, StepResult> {
   const out: Record<string, StepResult> = {};
@@ -92,9 +79,6 @@ export default function TestingMeasuringPage() {
   const [viewerResetSignal, setViewerResetSignal] = useState(0);
 
   const [taskStarted, setTaskStarted] = useState(false);
-  const [candidate, setCandidate] = useState<MeasurementCandidate | null>(null);
-  const [submittedCandidate, setSubmittedCandidate] = useState<MeasurementCandidate | null>(null);
-  const [hasAnnotations, setHasAnnotations] = useState(false);
   const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
 
   const pendingAutoLoadStepRef = useRef<number | null>(null);
@@ -102,6 +86,40 @@ export default function TestingMeasuringPage() {
 
   const isLoading = dataset.status === "loading" || isPickingFiles;
   const uiError = error ?? dataset.error ?? null;
+
+  const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
+  const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
+
+  const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
+
+  const openResultRef = useRef<() => void>(() => {});
+  const getMprPlanes = useCallback(() => {
+    return readMprPlanes(renderingEngineId, toolset.viewports as any);
+  }, [renderingEngineId, toolset.viewports]);
+
+  const {
+    candidate,
+    submittedCandidate,
+    hasAnnotations,
+    saveRef,
+    submit,
+    onMeasurementChange,
+    setCandidate,
+    setSubmittedCandidate,
+    setHasAnnotations,
+  } = useMeasuringSession({
+    test: MEASURING_TEST,
+    activeCaseId: activeCase.caseId,
+    activeTaskId: activeTask.taskId,
+    activeTask,
+    author,
+    stepKey,
+    setResults,
+    setRefs,
+    onError: setError,
+    onOpenResult: () => openResultRef.current(),
+    getMprPlanes,
+  });
 
   useEffect(() => {
     setRefs(loadReferences(MEASURING_TEST));
@@ -148,10 +166,6 @@ export default function TestingMeasuringPage() {
     setHasAnnotations(false);
   }, [dataset.imageIds]);
 
-  const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
-  const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
-
-  const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
 
   const loadCaseDataset = async () => {
     setError(null);
@@ -349,179 +363,9 @@ export default function TestingMeasuringPage() {
     activateTool(MEASURING_VOLUME_TOOLGROUP.toolGroupId, activeTask.toolKey);
   };
 
-  const readMprPlanes = () => {
-    if (!renderingEngineId) return undefined;
-    const re = getRenderingEngine(renderingEngineId);
-    if (!re) return undefined;
-
-    const toVec = (v: any): number[] | null => {
-      if (!v) return null;
-      if (Array.isArray(v) && v.length >= 3) return [Number(v[0]), Number(v[1]), Number(v[2])];
-      if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
-        return [Number(v.x), Number(v.y), Number(v.z)];
-      }
-      return null;
-    };
-
-    const normalize = (v: number[]): number[] => {
-      const len = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-      if (!len) return [0, 0, 0];
-      return [v[0] / len, v[1] / len, v[2] / len];
-    };
-
-    const planes: { viewportId: string; origin: number[] | null; normal: number[] | null }[] = [];
-    for (const vp of toolset.viewports ?? []) {
-      const viewportId = (vp as any)?.id ?? (vp as any)?.viewportId;
-      if (!viewportId) continue;
-      if ((vp as any)?.viewportType === Enums.ViewportType.VOLUME_3D) continue;
-
-      const viewport = re.getViewport(viewportId as string) as any;
-      const camera = viewport?.getCamera?.() as any;
-
-      const viewPlaneOrigin = toVec(camera?.viewPlaneOrigin);
-      const focalPoint = toVec(camera?.focalPoint);
-      const origin = viewPlaneOrigin ?? focalPoint;
-
-      const viewPlaneNormal = toVec(camera?.viewPlaneNormal);
-      const position = toVec(camera?.position);
-      const normal = viewPlaneNormal ??
-        (position && focalPoint ? normalize([focalPoint[0] - position[0], focalPoint[1] - position[1], focalPoint[2] - position[2]]) : null);
-
-      planes.push({ viewportId: String(viewportId), origin, normal });
-    }
-
-    return planes.length ? planes : undefined;
-  };
-
-  const saveRef = () => {
-    if (!candidate) {
-      setError("Najprv sprav meranie, potom Uložiť referenciu.");
-      return;
-    }
-
-    const mprPlanes = readMprPlanes();
-
-    saveReference(MEASURING_TEST, activeCase.caseId, activeTask.taskId, {
-      toolKey: candidate.toolKey,
-      value: candidate.value,
-      unit: candidate.unit,
-      pointsWorld: candidate.pointsWorld,
-      viewportOrientation: candidate.viewportOrientation,
-      viewportId: candidate.viewportId,
-      mprPlanes,
-    });
-    setRefs(loadReferences(MEASURING_TEST));
-    setError(null);
-  };
-
-  const submit = () => {
-    if (!candidate) {
-      setError("Najprv sprav meranie, potom Submit.");
-      return;
-    }
-
-    const mprPlanes = readMprPlanes();
-
-    const latestRefs = loadReferences(MEASURING_TEST);
-    const ref = latestRefs?.[activeCase.caseId]?.[activeTask.taskId];
-
-    const { passed, message } = evaluateMeasuringCandidate({
-      candidate,
-      task: activeTask,
-      reference: ref as any,
-      authorMode: author,
-    });
-
-    setSubmittedCandidate({ ...(candidate as any), mprPlanes });
-    setResults((prev) => {
-      const prevStep = prev[stepKey] ?? { status: "todo", tries: 0 };
-      return {
-        ...prev,
-        [stepKey]: {
-          status: "submitted",
-          tries: (prevStep.tries ?? 0) + 1,
-          measured: candidate.value,
-          unit: candidate.unit,
-          passed,
-          message,
-        },
-      };
-    });
-    setError(null);
-    help.openHelp("result");
-  };
-
   const helpSection = "rounded-xl border border-white/10 bg-black/20 p-3";
 
-  const resultCandidate = submittedCandidate;
-  const measuredValue = resultCandidate ? resultCandidate.value : undefined;
-  const referenceValue = refForActive ? refForActive.value : undefined;
-  const valueDiff =
-    typeof measuredValue === "number" && typeof referenceValue === "number"
-      ? Math.abs(measuredValue - referenceValue)
-      : undefined;
-
-  const valueOk =
-    typeof measuredValue === "number" && typeof referenceValue === "number"
-      ? Math.abs(measuredValue - referenceValue) <= activeTask.tolerance
-      : null;
-
-  const hasLocationCheck = !!(
-    activeTask.locationToleranceMm &&
-    refForActive?.pointsWorld &&
-    resultCandidate?.pointsWorld
-  );
-  const locationOk =
-    hasLocationCheck &&
-    !!(
-      activeTask.locationToleranceMm &&
-      refForActive?.pointsWorld &&
-      resultCandidate?.pointsWorld &&
-      pointsMatchWithinTolerance(resultCandidate.pointsWorld, refForActive.pointsWorld, activeTask.locationToleranceMm)
-    );
-
-  const formatPoint = (pt?: number[]): string => {
-    if (!pt || pt.length < 3) return "n/a";
-    return `[${pt[0].toFixed(2)}, ${pt[1].toFixed(2)}, ${pt[2].toFixed(2)}]`;
-  };
-
-  const formatPoints = (pts?: number[][]): string => {
-    if (!pts || !pts.length) return "n/a";
-    return pts.map((p) => formatPoint(p)).join(" ");
-  };
-
-  const toPlaneMap = (planes?: { viewportId: string; origin: number[] | null; normal: number[] | null }[]) => {
-    const map = new Map<string, { origin: number[] | null; normal: number[] | null }>();
-    (planes ?? []).forEach((p) => map.set(p.viewportId, { origin: p.origin, normal: p.normal }));
-    return map;
-  };
-
-  const mprViewportIds = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"];
-  const refMpr = toPlaneMap(refForActive?.mprPlanes);
-  const candMpr = toPlaneMap((resultCandidate as any)?.mprPlanes);
-
-  const mprOriginTolMm = 1;
-  const mprNormalTolDeg = 1;
-
-  const originDiffMm = (a?: number[] | null, b?: number[] | null): number | null => {
-    if (!a || !b || a.length < 3 || b.length < 3) return null;
-    const dx = a[0] - b[0];
-    const dy = a[1] - b[1];
-    const dz = a[2] - b[2];
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
-  };
-
-  const normalDiffDeg = (a?: number[] | null, b?: number[] | null): number | null => {
-    if (!a || !b || a.length < 3 || b.length < 3) return null;
-    const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const magA = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-    const magB = Math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
-    if (!magA || !magB) return null;
-    const cos = Math.min(1, Math.max(-1, dot / (magA * magB)));
-    return (Math.acos(cos) * 180) / Math.PI;
-  };
-
-  const valueSectionTitle = "Nameraná hodnota";
+  const resultCandidate = submittedCandidate as (MeasurementCandidate & { mprPlanes?: any[] }) | null;
 
   const help = useTestingHelpModal({
     introSessionKey: "dp.testing.measuring.intro.v1",
@@ -558,140 +402,29 @@ export default function TestingMeasuringPage() {
 
       if (mode === "hint") {
         return (
-          <>
-            <div className={helpSection + " grid gap-2"}>
-              <div className="font-semibold text-zinc-100">Zadanie</div>
-              <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
-                {activeTask.hint}
-              </div>
-            </div>
-
-            <div className={helpSection + " grid gap-2"}>
-              <div className="font-semibold text-zinc-100">Odporúčanie</div>
-              {refForActive?.viewportId ? (
-                <div className="text-sm font-mono text-zinc-200 tracking-tight">
-                  <span className="font-semibold text-zinc-100">Viewport:</span> {refForActive.viewportId}
-                </div>
-              ) : (
-                <div className="text-sm font-mono text-zinc-200 tracking-tight">
-                  <span className="font-semibold text-zinc-100">Rovina:</span> {activeTask.requiredOrientation}
-                </div>
-              )}
-              <div className="text-sm font-mono text-zinc-200 tracking-tight">
-                <span className="font-semibold text-zinc-100">Tool:</span> {activeTask.toolKey}
-              </div>
-            </div>
-
-            <div className={helpSection + " grid gap-2"}>
-              <div className="font-semibold text-zinc-100">Hodnotenie</div>
-              <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
-                <span className="font-semibold text-zinc-100">Hodnota:</span> porovnáva sa s referenciou
-                <span className="text-zinc-300"> (tolerancia {activeTask.tolerance} {activeTask.unit})</span>.
-              </div>
-              {activeTask.locationToleranceMm ? (
-                <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
-                  <span className="font-semibold text-zinc-100">Poloha:</span> kontroluje sa, či je meranie na správnom mieste
-                  <span className="text-zinc-300"> (±{activeTask.locationToleranceMm} mm)</span>.
-                </div>
-              ) : null}
-              <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
-                <span className="font-semibold text-zinc-100">MPR:</span> kontroluje sa správne nastavenie roviny merania podľa viewportu/orientácie.Hodnotené je, iba nastavenie roviny v ktorej prebieha meranie, nie samotné nastavenie MPR viewports. Preto ak je požadovaná rovina AXIAL, stačí, že meranie prebehne v AXIAL rovine, aj keď sú zapnuté všetky 3 MPR viewports.
-              </div>
-            </div>
-          </>
+          <MeasuringHintPanel
+            helpSectionClass={helpSection}
+            activeTask={activeTask}
+            refForActive={refForActive}
+          />
         );
       }
 
       return (
-        <>
-          {refForActive ? null : (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
-              Chýba referenčné meranie.
-            </div>
-          )}
-
-            <div className={helpSection + " grid gap-3"}>
-            <div className="flex items-center justify-between">
-              <div className="font-semibold text-zinc-100">Result</div>
-              <div className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
-                {stepResult.passed ? "OK" : "FAIL"}
-              </div>
-            </div>
-            {stepResult.message ? <div className="text-sm text-zinc-300">{stepResult.message}</div> : null}
-
-            <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
-              <div className="text-sm font-semibold text-zinc-100">{valueSectionTitle}</div>
-              <div className={valueOk === null ? "text-zinc-300" : valueOk ? "text-emerald-200" : "text-red-200"}>
-                <span className="text-zinc-400">Nameraná hodnota:</span>{" "}
-                {typeof measuredValue === "number" ? `${measuredValue.toFixed(2)} ${activeTask.unit}` : "n/a"}
-              </div>
-              <div className="text-zinc-200">
-                <span className="text-zinc-400">Referenčná hodnota:</span>{" "}
-                {typeof referenceValue === "number" ? `${referenceValue.toFixed(2)} ${activeTask.unit}` : "n/a"}
-              </div>
-              <div className={valueOk === null ? "text-zinc-300" : valueOk ? "text-emerald-200" : "text-red-200"}>
-                <span className="text-zinc-400">Rozdiel:</span>{" "}
-                {typeof valueDiff === "number" ? `${valueDiff.toFixed(2)} ${activeTask.unit}` : "n/a"}
-                <span className="text-zinc-500"> (tol {activeTask.tolerance} {activeTask.unit})</span>
-              </div>
-            </div>
-
-            <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
-              <div className="text-sm font-semibold text-zinc-100">Body merania</div>
-              <div>
-                <span className="text-zinc-400">Meranie:</span>{" "}
-                {formatPoints(resultCandidate?.pointsWorld)}
-              </div>
-              <div>
-                <span className="text-zinc-400">Referencia:</span>{" "}
-                {formatPoints(refForActive?.pointsWorld)}
-              </div>
-              {hasLocationCheck ? (
-                <div className={locationOk ? "text-emerald-200" : "text-red-200"}>
-                  <span className="text-zinc-400">Body diff:</span> {locationOk ? "OK" : "FAIL"}
-                  <span className="text-zinc-500"> (tol ±{activeTask.locationToleranceMm} mm)</span>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
-              <div className="text-sm font-semibold text-zinc-100">MPR roviny</div>
-              {mprViewportIds.map((vpId) => {
-                const refPlane = refMpr.get(vpId);
-                const candPlane = candMpr.get(vpId);
-                const originDiff = originDiffMm(refPlane?.origin ?? null, candPlane?.origin ?? null);
-                const normalDiff = normalDiffDeg(refPlane?.normal ?? null, candPlane?.normal ?? null);
-                const originOk = originDiff !== null ? originDiff <= mprOriginTolMm : null;
-                const normalOk = normalDiff !== null ? normalDiff <= mprNormalTolDeg : null;
-                const highlight = resultCandidate?.viewportId === vpId;
-
-                return (
-                  <div
-                    key={vpId}
-                    className={
-                      "rounded-lg border border-white/10 bg-black/30 p-2" +
-                      (highlight ? " ring-2 ring-white/20 border-white/30" : "")
-                    }
-                  >
-                    <div className="text-xs text-zinc-300">{vpId}</div>
-                    <div className="text-zinc-200">Origin: {formatPoint(candPlane?.origin ?? undefined)}</div>
-                    <div className="text-zinc-200">Normal: {formatPoint(candPlane?.normal ?? undefined)}</div>
-                    <div className="text-zinc-500">Ref origin: {formatPoint(refPlane?.origin ?? undefined)}</div>
-                    <div className={originOk ? "text-emerald-200" : originOk === false ? "text-red-200" : "text-zinc-400"}>
-                      Origin diff: {originDiff !== null ? `${originDiff.toFixed(2)} mm` : "n/a"} (tol {mprOriginTolMm} mm)
-                    </div>
-                    <div className={normalOk ? "text-emerald-200" : normalOk === false ? "text-red-200" : "text-zinc-400"}>
-                      Normal diff: {normalDiff !== null ? `${normalDiff.toFixed(2)}°` : "n/a"} (tol {mprNormalTolDeg}°)
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </>
+        <MeasuringResultPanel
+          helpSectionClass={helpSection}
+          stepResult={stepResult}
+          activeTask={activeTask}
+          refForActive={refForActive}
+          resultCandidate={resultCandidate}
+        />
       );
     },
   });
+
+  useEffect(() => {
+    openResultRef.current = () => help.openHelp("result");
+  }, [help]);
 
   const alertNode = uiError ? (
     <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{uiError}</div>
@@ -950,11 +683,7 @@ export default function TestingMeasuringPage() {
               onViewportInfo={(info) => {
                 if (info.renderingEngineId) setRenderingEngineId(info.renderingEngineId);
               }}
-              onMeasurementChange={(c) => {
-                setCandidate(c);
-                setError(null);
-                setHasAnnotations(true);
-              }}
+              onMeasurementChange={onMeasurementChange}
             />
           </div>
         </div>
