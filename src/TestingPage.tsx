@@ -29,11 +29,11 @@ export default function TestingPage() {
       href: "/education/testing/segmentation",
     },
     {
-      title: "(TBD)",
-      badge: "Soon",
+      title: "MPR lines",
+      badge: "Test",
       description:
-        "Zatiaľ placeholder – doplníme podľa toho, aké ďalšie testy budeš chcieť.",
-      href: "/education/testing/tbd-1",
+        "Test nastavenia MPR rovín (origin + normal) s porovnaním na referenciu.",
+      href: "/education/testing/mpr",
     },
     {
       title: "(TBD)",

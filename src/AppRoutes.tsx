@@ -13,7 +13,7 @@ import TestingPage from "./TestingPage";
 import LearningPage from "./education/LearningPage";
 import TestingMeasuringPage from "./education/TestingMeasuringPage";
 import TestingSegmentationPage from "./education/TestingSegmentationPage";
-import TestingTbd1Page from "./education/TestingTbd1Page";
+import TestingMprPage from "./education/TestingMprPage";
 import TestingTbd2Page from "./education/TestingTbd2Page";
 
 function Placeholder({ title }: { title: string }) {
@@ -64,8 +64,8 @@ export default function AppRoutes() {
           element={<TestingSegmentationPage />}
         />
         <Route
-          path="/education/testing/tbd-1"
-          element={<TestingTbd1Page />}
+          path="/education/testing/mpr"
+          element={<TestingMprPage />}
         />
         <Route
           path="/education/testing/tbd-2"

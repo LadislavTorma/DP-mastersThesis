@@ -1,0 +1,192 @@
+import { useState } from "react";
+
+import type { MprTask, MprTestDefinition } from "./mprConfig";
+import type { MprReferenceEntry } from "./mprStorage";
+import { loadMprReferences, saveMprReference } from "./mprStorage";
+import { normalDiffDeg, originDiffMm } from "../measuring/mpr";
+
+export type StepStatus = "todo" | "inProgress" | "submitted";
+
+export type StepResult = {
+  status: StepStatus;
+  tries: number;
+  passed?: boolean;
+  message?: string;
+};
+
+export type MprCandidate = {
+  viewportId?: string;
+  viewportOrientation?: "AXIAL" | "SAGITTAL" | "CORONAL" | "UNKNOWN";
+  mprPlanes?: {
+    viewportId: string;
+    origin: number[] | null;
+    normal: number[] | null;
+  }[];
+};
+
+type MprPlane = { viewportId: string; origin: number[] | null; normal: number[] | null };
+
+type MprRefMap = Record<string, Record<string, MprReferenceEntry>>;
+
+const normalizeOrientationFromViewportId = (viewportId?: string): MprCandidate["viewportOrientation"] => {
+  if (!viewportId) return "UNKNOWN";
+  const id = viewportId.toLowerCase();
+  if (id.includes("axial")) return "AXIAL";
+  if (id.includes("sagittal")) return "SAGITTAL";
+  if (id.includes("coronal")) return "CORONAL";
+  return "UNKNOWN";
+};
+
+const toPlaneMap = (planes?: MprPlane[]) => {
+  const map = new Map<string, { origin: number[] | null; normal: number[] | null }>();
+  (planes ?? []).forEach((p) => map.set(p.viewportId, { origin: p.origin, normal: p.normal }));
+  return map;
+};
+
+export function useMprSession(params: {
+  test: MprTestDefinition;
+  activeCaseId: string;
+  activeTaskId: string;
+  activeTask: MprTask;
+  author: boolean;
+  stepKey: string;
+  setResults: React.Dispatch<React.SetStateAction<Record<string, StepResult>>>;
+  setRefs: React.Dispatch<React.SetStateAction<MprRefMap>>;
+  onError: (msg: string | null) => void;
+  onOpenResult: () => void;
+  getMprPlanes: () => MprPlane[] | undefined;
+  getActiveViewportId: () => string | undefined;
+}) {
+  const {
+    test,
+    activeCaseId,
+    activeTaskId,
+    activeTask,
+    author,
+    stepKey,
+    setResults,
+    setRefs,
+    onError,
+    onOpenResult,
+    getMprPlanes,
+    getActiveViewportId,
+  } = params;
+
+  const [candidate, setCandidate] = useState<MprCandidate | null>(null);
+  const [submittedCandidate, setSubmittedCandidate] = useState<MprCandidate | null>(null);
+
+  const captureCandidate = (): MprCandidate | null => {
+    const mprPlanes = getMprPlanes();
+    if (!mprPlanes || !mprPlanes.length) return null;
+    const viewportId = getActiveViewportId();
+    return {
+      viewportId,
+      viewportOrientation: normalizeOrientationFromViewportId(viewportId),
+      mprPlanes,
+    };
+  };
+
+  const saveRef = () => {
+    const captured = captureCandidate();
+    if (!captured) {
+      onError("Najprv nastav MPR roviny, potom Uložiť referenciu.");
+      return;
+    }
+
+    saveMprReference(test.testId, activeCaseId, activeTaskId, {
+      viewportId: captured.viewportId,
+      viewportOrientation: captured.viewportOrientation,
+      mprPlanes: captured.mprPlanes,
+    });
+    setRefs(loadMprReferences(test.testId));
+    setCandidate(captured);
+    onError(null);
+  };
+
+  const submit = () => {
+    const captured = captureCandidate();
+    if (!captured) {
+      onError("Najprv nastav MPR roviny, potom Submit.");
+      return;
+    }
+
+    const latestRefs = loadMprReferences(test.testId);
+    const ref = latestRefs?.[activeCaseId]?.[activeTaskId];
+
+    if (!ref && !author) {
+      setResults((prev) => {
+        const prevStep = prev[stepKey] ?? { status: "todo", tries: 0 };
+        return {
+          ...prev,
+          [stepKey]: {
+            status: "submitted",
+            tries: (prevStep.tries ?? 0) + 1,
+            passed: false,
+            message: "Chyba referencia. Otvor ?author=1 a uloz referenciu.",
+          },
+        };
+      });
+      onError(null);
+      onOpenResult();
+      return;
+    }
+
+    let passed = true;
+    let message = "OK";
+
+    if (ref?.mprPlanes && captured.mprPlanes) {
+      const refMap = toPlaneMap(ref.mprPlanes as MprPlane[]);
+      const candMap = toPlaneMap(captured.mprPlanes as MprPlane[]);
+
+      for (const [vpId, r] of refMap.entries()) {
+        const c = candMap.get(vpId);
+        if (!c) {
+          passed = false;
+          message = `Chyba MPR rovina ${vpId}.`;
+          break;
+        }
+
+        const originDiff = originDiffMm(r.origin, c.origin);
+        const normalDiff = normalDiffDeg(r.normal, c.normal);
+
+        if (originDiff !== null && originDiff > activeTask.mprOriginToleranceMm) {
+          passed = false;
+          message = "MPR origin mimo tolerancie.";
+          break;
+        }
+
+        if (normalDiff !== null && normalDiff > activeTask.mprNormalToleranceDeg) {
+          passed = false;
+          message = "MPR normal mimo tolerancie.";
+          break;
+        }
+      }
+    }
+
+    setSubmittedCandidate(captured);
+    setResults((prev) => {
+      const prevStep = prev[stepKey] ?? { status: "todo", tries: 0 };
+      return {
+        ...prev,
+        [stepKey]: {
+          status: "submitted",
+          tries: (prevStep.tries ?? 0) + 1,
+          passed,
+          message,
+        },
+      };
+    });
+
+    onError(null);
+    onOpenResult();
+  };
+
+  return {
+    candidate,
+    submittedCandidate,
+    saveRef,
+    submit,
+    setCandidate,
+    setSubmittedCandidate,
+  };
+}

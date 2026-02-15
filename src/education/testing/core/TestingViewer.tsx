@@ -18,6 +18,7 @@ export type TestingViewerProps<TCandidate = unknown> = {
   activeToolset: TestingToolset<TCandidate>;
   onMeasurementChange?: (candidate: TCandidate) => void;
   onViewportInfo?: (info: { viewportId?: string; orientation?: string; renderingEngineId?: string }) => void;
+  onViewportActivated?: (viewportId?: string) => void;
   resetSignal?: number;
 };
 
@@ -26,6 +27,7 @@ export default function TestingViewer<TCandidate = unknown>({
   activeToolset,
   onMeasurementChange,
   onViewportInfo,
+  onViewportActivated,
   resetSignal,
 }: TestingViewerProps<TCandidate>) {
   const toolGroupsCreatedRef = useRef(false);
@@ -197,6 +199,7 @@ export default function TestingViewer<TCandidate = unknown>({
       viewports={activeToolset.viewports as any}
       onViewportActivated={(viewportId) => {
         lastViewportIdRef.current = viewportId;
+        onViewportActivated?.(viewportId);
       }}
     />
   );
