@@ -51,6 +51,22 @@ export function normalizeViewportOrientationFromId(viewportId?: string): Measure
   return "UNKNOWN";
 }
 
+function orientationFromNormal(normal?: number[] | { x?: number; y?: number; z?: number }) {
+  if (!normal) return "UNKNOWN" as const;
+  const nx = Array.isArray(normal) ? Number(normal[0]) : Number((normal as any).x);
+  const ny = Array.isArray(normal) ? Number(normal[1]) : Number((normal as any).y);
+  const nz = Array.isArray(normal) ? Number(normal[2]) : Number((normal as any).z);
+  if (![nx, ny, nz].every((v) => Number.isFinite(v))) return "UNKNOWN" as const;
+
+  const ax = Math.abs(nx);
+  const ay = Math.abs(ny);
+  const az = Math.abs(nz);
+
+  if (az >= ax && az >= ay) return "AXIAL" as const;
+  if (ax >= ay && ax >= az) return "SAGITTAL" as const;
+  return "CORONAL" as const;
+}
+
 export function extractCandidate(
   detail: any,
   expectedToolKey?: string
@@ -73,8 +89,15 @@ export function extractCandidate(
   const stats = firstCachedStats(annotation);
   if (!stats) return null;
 
-  const viewportId = detail?.viewportId as string | undefined;
-  const viewportOrientation = normalizeViewportOrientationFromId(viewportId);
+  const viewportId =
+    (detail?.viewportId as string | undefined) ??
+    (annotation?.metadata?.viewportId as string | undefined);
+
+  const normal =
+    annotation?.metadata?.viewPlaneNormal ??
+    annotation?.metadata?.camera?.viewPlaneNormal ??
+    annotation?.data?.viewPlaneNormal;
+  const viewportOrientation = orientationFromNormal(normal);
 
   // Heuristiky podľa toolu
   if (finalToolKey === "Length") {
