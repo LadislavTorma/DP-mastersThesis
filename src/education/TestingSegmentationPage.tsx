@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import DynamicLayout from "../viewer/DCMviewer/DynamicLayout";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as csCore from "@cornerstonejs/core";
+import * as csTools from "@cornerstonejs/tools";
+
 import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
-import { activateTool, createToolGroup } from "../viewer/DCMviewer/ToolService";
-import { defaultToolGroups } from "../viewer/DCMviewer/DefaultToolGroups";
-import { mpr3dPrimaryLayout } from "../viewer/DCMviewer/mpr3dPrimaryLayout";
-import SegmentationToolbar from "./SegmentationToolbar";
-import { getRenderingEngine, volumeLoader } from "@cornerstonejs/core";
-import { segmentation, Enums as csToolsEnums } from "@cornerstonejs/tools";
+import { activateTool } from "../viewer/DCMviewer/ToolService";
 import {
   buildSeriesIndex,
   pickDefaultSeries,
@@ -14,119 +11,247 @@ import {
   type SeriesRecord,
 } from "../viewer/study/studyManager";
 
-// IDs pre Cornerstone: musia byť konzistentné naprieč viewer kódom.
-const RENDERING_ENGINE_ID = "myRenderingEngine";
+import TestingHelpModal from "./TestingHelpModal";
+import TestingSegmentationToolbar from "./TestingSegmentationToolbar";
 
-// Volume ID používame pre MPR/3D (stack layout ide bez volume).
-const VOLUME_ID = "cornerstoneStreamingImageVolume:myVolume";
+import TestingLeftPanel, { testingBtnClassName } from "./testing/core/TestingLeftPanel";
+import TestingViewer from "./testing/core/TestingViewer";
+import { useDatasetLoader } from "./testing/core/useDatasetLoader";
+import { useTestingHelpModal } from "./testing/core/useTestingHelpModal";
 
-type SegmentationStep = {
-  key: string;
-  title: string;
-  assetPath: string;
-};
+import { SEGMENTATION_TEST, SEGMENTATION_TEST_CONFIG } from "./testing/segmentation/segmentationConfig";
+import {
+  SEGMENTATION_VOLUME_TOOLGROUP,
+  useSegmentationToolset,
+  SEGMENTATION_VOLUME_ID,
+} from "./testing/segmentation/SegmentationToolset";
+import SegmentationHintPanel from "./testing/segmentation/SegmentationHintPanel";
+import SegmentationResultPanel from "./testing/segmentation/SegmentationResultPanel";
+import { useSegmentationSession, type StepResult } from "./testing/segmentation/useSegmentationSession";
+import {
+  clearSegmentationReferences,
+  downloadSegmentationReferences,
+  importSegmentationReferencesFile,
+  loadSegmentationReferences,
+  type SegmentationReferenceEntry,
+} from "./testing/segmentation/segmentationStorage";
+import { clearSegmentationData, computeSegmentationStats } from "./testing/segmentation/segmentationUtils";
 
-const STEPS: SegmentationStep[] = [
-  {
-    key: "step-1",
-    title: "Step 1",
-    assetPath: "education/segmentation/step1.zip",
-  },
-  {
-    key: "step-2",
-    title: "Step 2",
-    assetPath: "education/segmentation/step2.zip",
-  },
-  {
-    key: "step-3",
-    title: "Step 3",
-    assetPath: "education/segmentation/step3.zip",
-  },
-];
-
-// UI „tokeny“ – aby sme nemali tie isté Tailwind classy rozhádzané po JSX.
 const card =
   "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
-const btn =
-  "inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition disabled:opacity-40 disabled:pointer-events-none";
 const field =
-  "rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
+  "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
 
-// DUPLIKÁT ViewerPage – budeme to ďalej upravovať špecificky pre Segmentation.
+function getInitialResults(): Record<string, StepResult> {
+  const out: Record<string, StepResult> = {};
+  for (const c of SEGMENTATION_TEST_CONFIG.cases) {
+    for (const t of c.tasks) {
+      out[`${c.caseId}:${t.taskId}`] = { status: "todo", tries: 0 };
+    }
+  }
+  return out;
+}
+
+function isAuthorMode(): boolean {
+  const sp = new URLSearchParams(window.location.search);
+  return sp.get("author") === "1";
+}
+
 export default function TestingSegmentationPage() {
   const [stepIndex, setStepIndex] = useState<number>(0);
-  const step = STEPS[stepIndex];
+  const activeCase = SEGMENTATION_TEST_CONFIG.cases[stepIndex];
+  const activeTask = activeCase.tasks[0];
 
-  // Cornerstone imageIds – kľúčový vstup pre renderovanie (stack aj volume).
+  const dataset = useDatasetLoader({
+    caseAssetPath: activeCase.assetPath,
+    caseIdForFilename: activeCase.caseId,
+  });
+  const toolset = useSegmentationToolset();
+
+  const [refs, setRefs] = useState<Record<string, Record<string, SegmentationReferenceEntry>>>({});
+  const [results, setResults] = useState<Record<string, StepResult>>(getInitialResults());
+
   const [imageIds, setImageIds] = useState<string[]>([]);
-
-  // Nájde sa viac sérií (SeriesInstanceUID) → použijeme select na prepínanie.
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
-
-  // Aktuálne vybraná séria (ovplyvní imageIds, dostupnosť MPR/3D, a default layout).
   const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(null);
 
-  const [isLoading, setIsLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
+  const [isPickingFiles, setIsPickingFiles] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Guard, aby sa tool groupy inicializovali iba raz po nahratí datasetu.
-  const toolGroupsCreatedRef = useRef(false);
+  const [viewerResetSignal, setViewerResetSignal] = useState(0);
 
-  // Aktívna segmentation pre túto stránku – aby sme vedeli spraviť cleanup pri zmene step/série.
+  const [taskStarted, setTaskStarted] = useState(false);
+  const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
+
+  const pendingAutoLoadStepRef = useRef<number | null>(null);
+  const author = useMemo(() => isAuthorMode(), []);
+
+  const isLoading = dataset.status === "loading" || isPickingFiles;
+  const uiError = error ?? dataset.error ?? null;
+
+  const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
+  const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
+  const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
+
+  const openResultRef = useRef<() => void>(() => {});
+
+  const derivedLabelmapVolumeRef = useRef<any>(null);
   const activeSegmentationIdRef = useRef<string | null>(null);
 
-  const canMpr = selectedSeries?.seriesKind === "VOLUME_CANDIDATE";
+  const viewportIds = useMemo(() => toolset.viewports.map((vp: any) => vp.id), [toolset.viewports]);
 
-  const viewports = useMemo(() => {
-    return mpr3dPrimaryLayout;
+  const getSegmentationStats = useCallback(() => {
+    return computeSegmentationStats(derivedLabelmapVolumeRef.current);
   }, []);
 
-  const volumeIdToUse = VOLUME_ID;
+  const {
+    candidate,
+    submittedCandidate,
+    saveRef,
+    submit,
+    setCandidate,
+    setSubmittedCandidate,
+  } = useSegmentationSession({
+    test: SEGMENTATION_TEST,
+    activeCaseId: activeCase.caseId,
+    activeTaskId: activeTask.taskId,
+    activeTask,
+    author,
+    stepKey,
+    setResults,
+    setRefs,
+    onError: setError,
+    onOpenResult: () => openResultRef.current(),
+    getSegmentationStats,
+  });
 
-  const toolbarToolGroupId = useMemo(() => {
-    return defaultToolGroups.volumeToolGroup.toolGroupId;
+  useEffect(() => {
+    setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
   }, []);
 
-  // Tool groupy (Cornerstone Tools) vytvoríme až keď máme imageIds.
-  // Tieto tool groupy potom používajú jednotlivé viewporty podľa toolGroupId v layoute.
+  useEffect(() => {
+    dataset.reset();
+    setError(null);
+    setPickedFilesCount(0);
+    setImageIds([]);
+    setSeriesList([]);
+    setSelectedSeries(null);
+    setTaskStarted(false);
+    setCandidate(null);
+    setSubmittedCandidate(null);
+
+    if (pendingAutoLoadStepRef.current === stepIndex) {
+      pendingAutoLoadStepRef.current = null;
+      void dataset.load();
+    }
+  }, [dataset.load, dataset.reset, stepIndex]);
+
+  useEffect(() => {
+    if (!dataset.imageIds.length) {
+      setImageIds([]);
+      setSeriesList([]);
+      setSelectedSeries(null);
+      return;
+    }
+
+    const index = buildSeriesIndex(dataset.imageIds);
+    setSeriesList(index);
+
+    const best = pickDefaultSeries(index);
+    setSelectedSeries(best);
+
+    if (best) setImageIds(sortSeriesImageIds(best));
+    else setImageIds(dataset.imageIds);
+
+    setTaskStarted(false);
+    setCandidate(null);
+    setSubmittedCandidate(null);
+  }, [dataset.imageIds, setCandidate, setSubmittedCandidate]);
+
+  const loadCaseDataset = async () => {
+    setError(null);
+    setViewerResetSignal((n) => n + 1);
+    dataset.reset();
+    await dataset.load();
+  };
+
+  const requestStep = (idx: number) => {
+    if (idx < 0 || idx >= SEGMENTATION_TEST_CONFIG.cases.length) return;
+    setViewerResetSignal((n) => n + 1);
+    dataset.reset();
+    pendingAutoLoadStepRef.current = idx;
+    setStepIndex(idx);
+  };
+
+  const goPrev = () => requestStep(stepIndex - 1);
+  const goNext = () => requestStep(stepIndex + 1);
+
+  const onPickFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    setPickedFilesCount(files.length);
+    setError(null);
+    setIsPickingFiles(true);
+
+    try {
+      const all: string[] = [];
+      for (const f of files) {
+        const ids = await handleFileUpload(f);
+        all.push(...ids);
+      }
+
+      const index = buildSeriesIndex(all);
+      setSeriesList(index);
+
+      const best = pickDefaultSeries(index);
+      setSelectedSeries(best);
+
+      if (best) setImageIds(sortSeriesImageIds(best));
+      else setImageIds(all);
+
+      setTaskStarted(false);
+      setCandidate(null);
+      setSubmittedCandidate(null);
+    } catch (e: any) {
+      setError(e?.message ?? "Chyba pri nahrati suborov.");
+    } finally {
+      setIsPickingFiles(false);
+    }
+  };
+
+  const onSelectSeries = (seriesInstanceUid: string) => {
+    const s = seriesList.find((x) => x.seriesInstanceUid === seriesInstanceUid) ?? null;
+    setSelectedSeries(s);
+
+    if (s) setImageIds(sortSeriesImageIds(s));
+    else setImageIds([]);
+
+    setCandidate(null);
+    setTaskStarted(false);
+    setSubmittedCandidate(null);
+  };
+
+  const clearSegmentation = useCallback(() => {
+    clearSegmentationData(derivedLabelmapVolumeRef.current);
+    try {
+      const re = (csCore as any).getRenderingEngine?.(renderingEngineId ?? toolset.renderingEngineId);
+      if (re?.renderViewports) re.renderViewports(viewportIds);
+    } catch {
+      // ignore
+    }
+  }, [renderingEngineId, toolset.renderingEngineId, viewportIds]);
+
   useEffect(() => {
     if (!imageIds.length) return;
-    if (toolGroupsCreatedRef.current) return;
-
-    createToolGroup(defaultToolGroups.volumeToolGroup, VOLUME_ID);
-    createToolGroup(defaultToolGroups.volume3dToolGroup, VOLUME_ID);
-    createToolGroup(defaultToolGroups.stackToolGroup, VOLUME_ID);
-
-    toolGroupsCreatedRef.current = true;
-  }, [imageIds]);
-
-  // Po načítaní datasetu defaultne aktivuj Brush (ak bude pridaný do toolbaru neskôr).
-  useEffect(() => {
-    if (!imageIds.length) return;
-    if (!canMpr) return;
-
-    // Brush tool instance key v toolgroup-e.
-    activateTool(toolbarToolGroupId, "SphereBrush");
-  }, [canMpr, imageIds, toolbarToolGroupId]);
-
-  // Segmentation init (labelmap) patrí iba sem – nie do generického Viewport.
-  // - vytvorí derived labelmap volume pre aktuálny dataset
-  // - zaregistruje segmentation do state
-  // - pridá reprezentáciu do všetkých viewportov v tomto layoute
-  // - pri zmene step/série uprace staré reprezentácie
-  useEffect(() => {
-    if (!imageIds.length) return;
-    if (!canMpr) return;
 
     let cancelled = false;
 
     const sanitize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_");
-
     const nextSegmentationId = sanitize(
-      `seg_${step?.key ?? "step"}_${selectedSeries?.seriesInstanceUid ?? "series"}`
+      `seg_${activeCase.caseId}_${selectedSeries?.seriesInstanceUid ?? "series"}`
     );
-
-    const viewportIds = viewports.map((v) => v.id);
 
     const cleanupPrev = () => {
       const prevId = activeSegmentationIdRef.current;
@@ -134,57 +259,63 @@ export default function TestingSegmentationPage() {
 
       for (const vpId of viewportIds) {
         try {
-          segmentation.removeSegmentationRepresentations(vpId, { segmentationId: prevId }, true);
+          (csTools as any)?.segmentation?.removeSegmentationRepresentations?.(
+            vpId,
+            { segmentationId: prevId },
+            true
+          );
         } catch {
           // ignore
         }
       }
 
       try {
-        segmentation.removeSegmentation(prevId);
+        (csTools as any)?.segmentation?.removeSegmentation?.(prevId);
       } catch {
         // ignore
       }
 
       activeSegmentationIdRef.current = null;
+      derivedLabelmapVolumeRef.current = null;
     };
 
     const init = async () => {
       cleanupPrev();
       if (cancelled) return;
 
-      // Zaruč, že základný volume existuje (pre derived labelmap).
       try {
-        const baseVolume = await volumeLoader.createAndCacheVolume(VOLUME_ID, { imageIds });
+        const baseVolume = await (csCore as any).volumeLoader.createAndCacheVolume(SEGMENTATION_VOLUME_ID, {
+          imageIds,
+        });
         await baseVolume.load();
       } catch {
-        // Ak sa volume nedá vytvoriť, segmentation init nemá zmysel.
         return;
       }
 
       if (cancelled) return;
 
-      // Derived labelmap volume.
       try {
-        const maybePromise = volumeLoader.createAndCacheDerivedLabelmapVolume(VOLUME_ID, {
-          volumeId: nextSegmentationId,
-        });
-        await Promise.resolve(maybePromise as any);
+        const maybePromise = (csCore as any).volumeLoader.createAndCacheDerivedLabelmapVolume(
+          SEGMENTATION_VOLUME_ID,
+          { volumeId: nextSegmentationId }
+        );
+        const derived = await Promise.resolve(maybePromise as any);
+        derivedLabelmapVolumeRef.current = derived;
+        if (derived?.load) await derived.load();
       } catch {
-        // Ak už existuje v cache, pokračujeme ďalej.
+        // ignore
       }
 
       if (cancelled) return;
 
-      // Register segmentation (active).
-      const existing = segmentation.state.getSegmentation(nextSegmentationId);
+      const existing = (csTools as any)?.segmentation?.state?.getSegmentation?.(nextSegmentationId);
       if (!existing) {
-        segmentation.addSegmentations(
+        (csTools as any)?.segmentation?.addSegmentations?.(
           [
             {
               segmentationId: nextSegmentationId,
               representation: {
-                type: csToolsEnums.SegmentationRepresentations.Labelmap,
+                type: (csTools as any)?.Enums?.SegmentationRepresentations?.Labelmap,
                 data: { volumeId: nextSegmentationId },
               },
             },
@@ -193,11 +324,12 @@ export default function TestingSegmentationPage() {
         );
       }
 
-      // Počkaj, kým sú viewporty reálne enabled v rendering engine.
-      for (let attempt = 0; attempt < 15; attempt++) {
+      for (let attempt = 0; attempt < 15; attempt += 1) {
         if (cancelled) return;
 
-        const renderingEngine = getRenderingEngine(RENDERING_ENGINE_ID);
+        const renderingEngine = (csCore as any).getRenderingEngine?.(
+          renderingEngineId ?? toolset.renderingEngineId
+        );
         const allReady =
           !!renderingEngine && viewportIds.every((vpId) => !!renderingEngine.getViewport(vpId));
 
@@ -206,23 +338,22 @@ export default function TestingSegmentationPage() {
           continue;
         }
 
-        // Uprac stare reprezentácie na viewportoch (aby sa nevrstvili pri Step1/2/3).
         for (const vpId of viewportIds) {
           try {
-            segmentation.removeSegmentationRepresentations(vpId, {}, true);
+            (csTools as any)?.segmentation?.removeSegmentationRepresentations?.(vpId, {}, true);
           } catch {
             // ignore
           }
         }
 
-        // Add labelmap representation to each viewport.
         for (const vpId of viewportIds) {
           try {
-            const reps = segmentation.state.getSegmentationRepresentations(vpId, {
-              segmentationId: nextSegmentationId,
-            });
+            const reps = (csTools as any)?.segmentation?.state?.getSegmentationRepresentations?.(
+              vpId,
+              { segmentationId: nextSegmentationId }
+            );
             if (!reps || reps.length === 0) {
-              segmentation.addLabelmapRepresentationToViewport(vpId, [
+              (csTools as any)?.segmentation?.addLabelmapRepresentationToViewport?.(vpId, [
                 { segmentationId: nextSegmentationId },
               ]);
             }
@@ -232,6 +363,7 @@ export default function TestingSegmentationPage() {
         }
 
         activeSegmentationIdRef.current = nextSegmentationId;
+        clearSegmentation();
         return;
       }
     };
@@ -241,181 +373,355 @@ export default function TestingSegmentationPage() {
     return () => {
       cancelled = true;
     };
-  }, [canMpr, imageIds, selectedSeries?.seriesInstanceUid, step?.key, viewports]);
+  }, [
+    activeCase.caseId,
+    clearSegmentation,
+    imageIds,
+    renderingEngineId,
+    selectedSeries?.seriesInstanceUid,
+    toolset.renderingEngineId,
+    viewportIds,
+  ]);
 
-  // Po výbere súborov:
-  // - premeníme súbory → imageIds (handleFileUpload)
-  // - z imageIds vyrobíme index sérií
-  // - zvolíme „najlepšiu“ sériu a nastavíme layout
-  const resolveAssetUrl = (assetPath: string) => {
-    const base = import.meta.env.BASE_URL || "/";
-    const baseUrl = new URL(base, window.location.origin);
-    return new URL(assetPath, baseUrl).toString();
+  const resetCurrentTaskState = () => {
+    setTaskStarted(false);
+    setCandidate(null);
+    setSubmittedCandidate(null);
+    setError(null);
+    setResults((prev) => ({
+      ...prev,
+      [stepKey]: { status: "todo", tries: 0 },
+    }));
   };
 
-  const loadStepDataset = async (assetPath: string) => {
-    setIsLoading(true);
-    setLoadError(null);
+  const onResetAll = () => {
+    const ok = window.confirm(
+      "Naozaj chces resetovat? Vymaze sa segmentacia a stav ulohy."
+    );
+    if (!ok) return;
 
-    try {
-      const url = resolveAssetUrl(assetPath);
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) {
-        throw new Error(`Nepodarilo sa načítať ${url} (HTTP ${res.status})`);
-      }
+    clearSegmentation();
+    setViewerResetSignal((n) => n + 1);
+    help.closeHelp();
+    resetCurrentTaskState();
+  };
 
-      const contentType = res.headers.get("content-type") ?? "";
-      if (contentType.includes("text/html")) {
-        throw new Error(
-          `Server vrátil HTML namiesto ZIPu (${url}). Skontroluj, či súbor existuje v public a či sa správne servuje.`
+  const onUndoLast = () => {
+    clearSegmentation();
+    setCandidate(null);
+    setSubmittedCandidate(null);
+    setError(null);
+  };
+
+  const startTask = () => {
+    setTaskStarted(true);
+    setCandidate(null);
+    setError(null);
+    activateTool(SEGMENTATION_VOLUME_TOOLGROUP.toolGroupId, activeTask.requiredToolKey);
+    setResults((prev) => ({
+      ...prev,
+      [stepKey]: { ...stepResult, status: "inProgress", message: undefined },
+    }));
+  };
+
+  const helpSection = "rounded-xl border border-white/10 bg-black/20 p-3";
+
+  const help = useTestingHelpModal({
+    introSessionKey: "dp.testing.segmentation.intro.v1",
+    getTitle: (mode) =>
+      mode === "intro"
+        ? "Ako pracovat so Segmentation testom"
+        : mode === "hint"
+          ? `Hint — ${activeCase.title}`
+          : `Result — ${activeCase.title}`,
+    getSubtitle: (mode) => (mode === "intro" ? "Education → Testing → Segmentation" : `${activeTask.title}`),
+    renderBody: (mode) => {
+      if (mode === "intro") {
+        return (
+          <>
+            <div className={helpSection}>
+              Tato stranka testuje segmentaciu v DICOMoch. Mas 3 kroky (Step 1–3) a kazdy krok ma vlastny ZIP dataset.
+            </div>
+            <div className={helpSection + " grid gap-2"}>
+              <div className="font-semibold text-zinc-100">Postup</div>
+              <div>1) Vyber Step vlavo.</div>
+              <div>2) Klikni "Start task" a sprav segmentaciu.</div>
+              <div>3) Klikni "Submit".</div>
+            </div>
+          </>
         );
       }
 
-      const blob = await res.blob();
-      const file = new File([blob], assetPath.split("/").pop() ?? "dataset.zip", {
-        type: blob.type || "application/zip",
-      });
-
-      const all = await handleFileUpload(file);
-
-      const index = buildSeriesIndex(all);
-      setSeriesList(index);
-
-      const best = pickDefaultSeries(index);
-      setSelectedSeries(best);
-
-      if (best) {
-        setImageIds(sortSeriesImageIds(best));
-      } else {
-        setImageIds(all);
+      if (mode === "hint") {
+        return (
+          <SegmentationHintPanel
+            helpSectionClass={helpSection}
+            activeTask={activeTask}
+            refForActive={refForActive}
+          />
+        );
       }
 
-      toolGroupsCreatedRef.current = false;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setLoadError(msg);
-      setSeriesList([]);
-      setSelectedSeries(null);
-      setImageIds([]);
-      toolGroupsCreatedRef.current = false;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Prepnutie série v selecte.
-  const onSelectSeries = (seriesInstanceUid: string) => {
-    const s = seriesList.find((x) => x.seriesInstanceUid === seriesInstanceUid) ?? null;
-    setSelectedSeries(s);
-
-    if (s) {
-      setImageIds(sortSeriesImageIds(s));
-    } else {
-      setImageIds([]);
-    }
-
-    // Séria sa zmenila → reset tool groups (layout/viewporty môžu byť iné).
-    toolGroupsCreatedRef.current = false;
-  };
+      return (
+        <SegmentationResultPanel
+          helpSectionClass={helpSection}
+          stepResult={stepResult}
+          activeTask={activeTask}
+          refForActive={refForActive}
+          resultCandidate={submittedCandidate}
+        />
+      );
+    },
+  });
 
   useEffect(() => {
-    if (!step) return;
-    void loadStepDataset(step.assetPath);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step?.assetPath]);
+    openResultRef.current = () => help.openHelp("result");
+  }, [help]);
+
+  const alertNode = uiError ? (
+    <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{uiError}</div>
+  ) : null;
+
+  const caseItems = SEGMENTATION_TEST_CONFIG.cases.map((c) => {
+    const k = `${c.caseId}:${c.tasks[0].taskId}`;
+    const r = results[k];
+    const badge =
+      r?.status === "submitted" ? (r.passed ? "OK" : "FAIL") : r?.status === "inProgress" ? "RUN" : "TODO";
+    const badgeClassName =
+      badge === "OK"
+        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-100"
+        : badge === "FAIL"
+          ? "border-red-500/30 bg-red-500/10 text-red-100"
+          : "border-white/10 bg-black/20 text-zinc-300";
+
+    return {
+      caseId: c.caseId,
+      title: c.title,
+      subtitle: c.tasks[0].title,
+      badgeText: badge,
+      badgeClassName,
+    };
+  });
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-3">
-      {/* Horný panel: stepper + výber série */}
-      <div className={card + " p-3 flex flex-wrap items-center gap-3"}>
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold text-zinc-100">Segmentation</span>
-          <span className="text-xs opacity-70">{step?.title}</span>
-          {isLoading && <span className="text-xs opacity-70">Načítavam…</span>}
-        </div>
+    <>
+      <TestingHelpModal
+        open={help.open}
+        title={help.title}
+        subtitle={help.subtitle}
+        body={help.body}
+        onClose={help.closeHelp}
+        closeLabel={help.closeLabel}
+      />
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={btn}
-            disabled={stepIndex <= 0 || isLoading}
-            onClick={() => setStepIndex((v) => Math.max(0, v - 1))}
-          >
-            Prev
-          </button>
-          <button
-            type="button"
-            className={btn}
-            disabled={stepIndex >= STEPS.length - 1 || isLoading}
-            onClick={() => setStepIndex((v) => Math.min(STEPS.length - 1, v + 1))}
-          >
-            Next
-          </button>
-        </div>
+      <div className={`${card} h-full min-h-0 overflow-hidden`} style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}>
+        <TestingLeftPanel
+          headerTitle="Education = Segmentation test"
+          headerSubtitle={`Rezim: ${author ? "author" : "student"}.`}
+          headerTag="SEG"
+          alert={alertNode}
+          cases={caseItems}
+          activeCaseIndex={stepIndex}
+          isLoading={isLoading}
+          onSelectCase={(idx) => {
+            if (isLoading) return;
+            requestStep(idx);
+          }}
+          onReloadActiveCase={() => {
+            if (isLoading) return;
+            void loadCaseDataset();
+          }}
+          activeTaskTitle={`${activeCase.title}. ${activeTask.title}`}
+          activeTaskHint={activeTask.hint}
+          taskActionButton={
+            <button
+              className={testingBtnClassName}
+              type="button"
+              disabled={isLoading}
+              onClick={() => help.openHelp(stepResult.status === "submitted" ? "result" : "hint")}
+            >
+              {stepResult.status === "submitted" ? "Result" : "Hint"}
+            </button>
+          }
+          actions={
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <button className={testingBtnClassName} onClick={goPrev} disabled={stepIndex === 0 || isLoading}>
+                  Predosle
+                </button>
+                <button
+                  className={testingBtnClassName}
+                  onClick={goNext}
+                  disabled={stepIndex === SEGMENTATION_TEST_CONFIG.cases.length - 1 || isLoading}
+                >
+                  Dalsie
+                </button>
+              </div>
 
-        {/* Select sa zobrazí až keď vieme, že existujú série */}
-        {seriesList.length > 0 && (
-          <select
-            value={selectedSeries?.seriesInstanceUid ?? ""}
-            onChange={(e) => onSelectSeries(e.target.value)}
-            className={field}
-          >
-            {seriesList.map((s) => (
-              <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
-                {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
-              </option>
-            ))}
-          </select>
-        )}
+              <button className={testingBtnClassName} onClick={startTask} disabled={!imageIds.length || isLoading}>
+                Start task
+              </button>
 
-        <div className="ml-auto text-xs opacity-70">
-          {step ? resolveAssetUrl(step.assetPath) : ""}
-        </div>
-      </div>
+              <button className={testingBtnClassName} onClick={submit} disabled={!taskStarted || isLoading}>
+                Submit
+              </button>
 
-      {/* Edukačný hint, keď je séria nevhodná pre MPR/3D */}
-      {!canMpr && selectedSeries && (
-        <div className="px-1 text-xs opacity-80">
-          Táto séria nie je vhodná na volume render. MPR a 3D sa zapína pre CT alebo MR s
-          viacerými slice a validnými IOP/IPP tagmi.
-        </div>
-      )}
+              {author ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button className={testingBtnClassName} onClick={saveRef} disabled={isLoading}>
+                    Ulozit referenciu
+                  </button>
+                  <button
+                    className={testingBtnClassName}
+                    onClick={() => downloadSegmentationReferences(SEGMENTATION_TEST.testId)}
+                    disabled={isLoading}
+                  >
+                    Export JSON
+                  </button>
+                </div>
+              ) : null}
 
-      {loadError && (
-        <div className={card + " p-3 text-xs opacity-80"}>
-          <div className="font-semibold text-zinc-100">Dataset sa nenačítal</div>
-          <div className="mt-1 opacity-80">{loadError}</div>
-          <div className="mt-2 opacity-70">
-            Očakávam súbory v <span className="font-mono">public/education/segmentation</span>:
-            <span className="font-mono"> step1.zip</span>, <span className="font-mono">step2.zip</span>,
-            <span className="font-mono"> step3.zip</span>
-          </div>
-        </div>
-      )}
+              {author ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className={testingBtnClassName + " cursor-pointer"}>
+                    Import JSON
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          await importSegmentationReferencesFile(SEGMENTATION_TEST.testId, f);
+                          setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
+                          setError(null);
+                        } catch (err: any) {
+                          setError(err?.message ?? "Chyba pri importe JSON.");
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    className={testingBtnClassName}
+                    onClick={() => {
+                      clearSegmentationReferences(SEGMENTATION_TEST.testId);
+                      setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
+                    }}
+                    disabled={isLoading}
+                  >
+                    Clear refs
+                  </button>
+                </div>
+              ) : null}
+            </>
+          }
+          extraSections={
+            <>
+              <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Referencia</div>
+                {refForActive ? (
+                  <div className="mt-1 text-xs text-zinc-100">
+                    Voxely: {refForActive.voxelCount}
+                    {refForActive.centroidMm ? (
+                      <span className="ml-2 text-zinc-400">Centroid OK</span>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="mt-1 text-xs text-zinc-400">
+                    Nie je ulozena. {author ? "Segmentuj a uloz." : "Popros autora o referenciu alebo import."}
+                  </div>
+                )}
+              </div>
 
-      <div className="flex-1 min-h-0 flex gap-3">
-        <div className="flex-1 min-h-0">
-          {imageIds.length ? (
-            /* Samotný viewer (layout viewportov + Cornerstone rendering) */
-            <DynamicLayout
-              viewports={viewports}
-              renderingEngineId={RENDERING_ENGINE_ID}
-              imageIds={imageIds}
-              volumeId={volumeIdToUse}
-              showCineButtons={selectedSeries?.showCine}
+              <div className="rounded-xl border border-white/10 bg-black/10 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Posledna segmentacia</div>
+                {candidate ? (
+                  <div className="mt-1 text-xs text-zinc-100">
+                    Voxely: {candidate.voxelCount}
+                  </div>
+                ) : (
+                  <div className="mt-1 text-xs text-zinc-400">Zatial nic.</div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-black/10 p-3">
+                <div className="text-xs font-semibold text-zinc-300">Vysledok</div>
+                {stepResult.status === "submitted" ? (
+                  <div className="mt-1 text-xs text-zinc-100">
+                    <span className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
+                      {stepResult.passed ? "OK" : "FAIL"}
+                    </span>
+                    {stepResult.message ? <div className="mt-1 text-[11px] text-zinc-400">{stepResult.message}</div> : null}
+                  </div>
+                ) : (
+                  <div className="mt-1 text-xs text-zinc-400">Zatial neodovzdane.</div>
+                )}
+              </div>
+
+              <div className="mt-3">
+                <div className="text-xs font-semibold text-zinc-300">Upload (fallback)</div>
+                <input
+                  id="dicom-upload-seg"
+                  type="file"
+                  multiple
+                  accept=".dcm,.zip,application/dicom"
+                  onChange={onPickFiles}
+                  className="sr-only"
+                  disabled={isLoading}
+                />
+                <label htmlFor="dicom-upload-seg" className={testingBtnClassName + " mt-2 cursor-pointer select-none"}>
+                  Nahrat vlastne DICOM
+                </label>
+                <div className="mt-2 text-xs text-zinc-400">
+                  {pickedFilesCount ? `Vybrate subory: ${pickedFilesCount}` : "Vyber .dcm alebo .zip."}
+                </div>
+              </div>
+
+              {seriesList.length > 1 ? (
+                <div className="mt-3">
+                  <div className="text-xs font-semibold text-zinc-300">Series</div>
+                  <select
+                    className={field + " mt-2"}
+                    value={selectedSeries?.seriesInstanceUid ?? ""}
+                    onChange={(e) => onSelectSeries(e.target.value)}
+                    disabled={isLoading}
+                  >
+                    {seriesList.map((s) => (
+                      <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
+                        {(s.modality ?? "NA").toUpperCase()} | {s.instances.length} | {s.seriesKind}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+            </>
+          }
+        />
+
+        <div className="h-full min-h-0" style={{ display: "grid", gridTemplateColumns: "56px 1fr" }}>
+          <div className="border-r border-white/10 p-2">
+            <TestingSegmentationToolbar
+              toolGroupId={SEGMENTATION_VOLUME_TOOLGROUP.toolGroupId}
+              requiredToolKey={activeTask.requiredToolKey}
+              onResetAll={onResetAll}
+              onUndoLast={onUndoLast}
+              canUndo={taskStarted}
             />
-          ) : (
-            /* Empty state – kým používateľ nenahrá dáta */
-            <div className={card + " p-6 text-sm opacity-80"}>Vyber DICOM súbory.</div>
-          )}
-        </div>
-
-        {imageIds.length > 0 && (
-          <div className={card + " shrink-0 p-2 flex flex-col"}>
-            <SegmentationToolbar toolGroupId={toolbarToolGroupId} />
           </div>
-        )}
+
+          <div className="h-full min-h-0">
+            <TestingViewer
+              imageIds={imageIds}
+              activeToolset={toolset}
+              resetSignal={viewerResetSignal}
+              onViewportInfo={(info) => {
+                if (info.renderingEngineId) setRenderingEngineId(info.renderingEngineId);
+              }}
+            />
+          </div>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
