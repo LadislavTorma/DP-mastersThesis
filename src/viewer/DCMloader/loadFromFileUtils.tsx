@@ -93,33 +93,35 @@ async function extractImagesFromZip(zipBlob: File): Promise<File[]> {
 }
 
 const addFile = async (file: File): Promise<string[]> => {
-  try {
-    //if (file.type === "application/dicom") { //this is not working as this mime type could not be defined in OS of our client
-    const imageId = cornerstoneDICOMImageLoader.wadouri.fileManager.add(file);
-    await prefetchMetadataInformation([imageId]);
-    const stack = convertMultiframeImageIds([imageId]);
-    return stack;
-    //}
-  } catch (e) {
-    console.log("Not a DICOM image", e);
-  }
-  // TODO: not a great solution as we are not able to find out about type and are just trying all loaders
-  try {
-    if (
-      file.type === "" ||
-      file.type === "application/x-gzip" ||
-      file.type === "application/gzip"
-    ) {
+  const name = file.name.toLowerCase();
+  const isNiftiName = name.endsWith(".nii") || name.endsWith(".nii.gz");
+  const isNiftiType =
+    file.type === "" ||
+    file.type === "application/x-gzip" ||
+    file.type === "application/gzip" ||
+    file.type === "application/octet-stream";
+
+  if (isNiftiName || isNiftiType) {
+    try {
       const imageIds = await createNiftiImageIdsAndCacheMetadata({
         url: URL.createObjectURL(file),
       });
       return imageIds;
+    } catch (e) {
+      console.log("Not a NIfTI file", e);
     }
-  } catch (e) {
-    console.log("Not a Nifty file", e);
   }
 
-  return []; // just a failsafe
+  try {
+    const imageId = cornerstoneDICOMImageLoader.wadouri.fileManager.add(file);
+    await prefetchMetadataInformation([imageId]);
+    const stack = convertMultiframeImageIds([imageId]);
+    return stack;
+  } catch (e) {
+    console.log("Not a DICOM image", e);
+  }
+
+  return [];
 };
 
 const handleFileUpload = async (file: File): Promise<string[]> => {

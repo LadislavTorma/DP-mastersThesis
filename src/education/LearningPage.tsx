@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import DynamicLayout from "../viewer/DCMviewer/DynamicLayout";
 import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
-import { createToolGroup } from "../viewer/DCMviewer/ToolService";
-import { defaultToolGroups } from "../viewer/DCMviewer/DefaultToolGroups";
-import { mpr3dPrimaryLayout } from "../viewer/DCMviewer/mpr3dPrimaryLayout";
 import { getRenderingEngine, volumeLoader } from "@cornerstonejs/core";
 import { segmentation, Enums as csToolsEnums } from "@cornerstonejs/tools";
-import type { ViewportConfig } from "../viewer/DCMviewer/ViewportLayoutTypes";
 import {
   buildSeriesIndex,
   pickDefaultSeries,
@@ -14,12 +9,9 @@ import {
   type SeriesRecord,
 } from "../viewer/study/studyManager";
 import { TOTALSEG_LABEL_OPTIONS, TOTALSEG_LABELS } from "./totalsegLabels";
-
-// IDs pre Cornerstone: musia byť konzistentné naprieč viewer kódom.
-const RENDERING_ENGINE_ID = "myRenderingEngine";
-
-// Základný CT volume.
-const VOLUME_ID = "cornerstoneStreamingImageVolume:learningVolume";
+import LearningToolbar from "./LearningToolbar";
+import TestingViewer from "./testing/core/TestingViewer";
+import { LEARNING_VOLUME_ID, LEARNING_VOLUME_TOOLGROUP, useLearningToolset } from "./testing/learning/LearningToolset";
 
 // Plná Totalseg segmentation ako volume načítaná z NIfTI.
 const SEG_FULL_VOLUME_ID = "nifti:totalsegFull";
@@ -86,52 +78,6 @@ function resolveAssetUrl(path: string) {
   return new URL(`/${path}`, window.location.origin).toString();
 }
 
-// Learning tool group: nechávame ľavé tlačidlo voľné (kvôli klikaniu na organ).
-const LEARNING_VOLUME_TOOLGROUP = {
-  toolGroupId: "LEARNING_VOLUME_TOOLGROUP",
-  tools: [
-    {
-      key: "Pan",
-      tooltype: "active",
-      options: { bindings: [{ mouseButton: csToolsEnums.MouseBindings.Auxiliary }] },
-    },
-    {
-      key: "Zoom",
-      tooltype: "active",
-      options: {
-        bindings: [
-          {
-            mouseButton: csToolsEnums.MouseBindings.Wheel,
-            modifierKey: csToolsEnums.KeyboardBindings.Ctrl,
-          },
-        ],
-      },
-    },
-    {
-      key: "WindowLevel",
-      tooltype: "active",
-      options: { bindings: [{ mouseButton: csToolsEnums.MouseBindings.Secondary }] },
-    },
-    {
-      key: "StackScroll",
-      tooltype: "active",
-      options: { bindings: [{ mouseButton: csToolsEnums.MouseBindings.Wheel }] },
-    },
-    {
-      key: "MprLinesTool",
-      tooltype: "active",
-      options: {
-        bindings: [
-          {
-            mouseButton: csToolsEnums.MouseBindings.Primary,
-            modifierKey: csToolsEnums.KeyboardBindings.Shift,
-          },
-        ],
-      },
-    },
-  ],
-} as const;
-
 export default function EducationLearningPage() {
   const [imageIds, setImageIds] = useState<string[]>([]);
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
@@ -148,7 +94,6 @@ export default function EducationLearningPage() {
   const [selectedLabel, setSelectedLabel] = useState<number | null>(null);
 
   const activeSegmentationIdRef = useRef<string | null>(null);
-  const toolGroupsCreatedRef = useRef(false);
 
   // Cache volume objekty, nech to zbytočne nenačítava na každý klik.
   const fullSegVolumeRef = useRef<any>(null);
@@ -156,16 +101,12 @@ export default function EducationLearningPage() {
 
   const [activeViewportId, setActiveViewportId] = useState<string | null>(null);
   const activeViewportElRef = useRef<HTMLDivElement | null>(null);
+  const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
 
   const canMpr = selectedSeries?.seriesKind === "VOLUME_CANDIDATE";
 
-  const viewports: ViewportConfig[] = useMemo(() => {
-    // Pre orthographic MPR použijeme vlastný toolgroup.
-    return mpr3dPrimaryLayout.map((vp) => {
-      if (vp.viewportType === "VOLUME_3D") return vp;
-      return { ...vp, toolGroup: LEARNING_VOLUME_TOOLGROUP.toolGroupId };
-    });
-  }, []);
+  const toolset = useLearningToolset();
+  const viewports = toolset.viewports as any[];
 
   const filteredLabelOptions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -175,21 +116,8 @@ export default function EducationLearningPage() {
     );
   }, [query]);
 
-  // Tool groupy (Cornerstone Tools) vytvoríme až keď máme CT imageIds.
-  useEffect(() => {
-    if (!imageIds.length) return;
-    if (toolGroupsCreatedRef.current) return;
-
-    createToolGroup(LEARNING_VOLUME_TOOLGROUP as any, VOLUME_ID);
-    createToolGroup(defaultToolGroups.volume3dToolGroup, VOLUME_ID);
-    createToolGroup(defaultToolGroups.stackToolGroup, VOLUME_ID);
-
-    toolGroupsCreatedRef.current = true;
-  }, [imageIds]);
-
-  const onViewportActivated = (viewportId: string, element: HTMLDivElement) => {
-    setActiveViewportId(viewportId);
-    activeViewportElRef.current = element;
+  const onViewportActivated = (viewportId?: string) => {
+    setActiveViewportId(viewportId ?? null);
   };
 
   const loadDemoCt = async () => {
@@ -322,7 +250,7 @@ export default function EducationLearningPage() {
       if (cancelled) return;
 
       // Base CT volume.
-      const baseVolume = await volumeLoader.createAndCacheVolume(VOLUME_ID, { imageIds });
+      const baseVolume = await volumeLoader.createAndCacheVolume(LEARNING_VOLUME_ID, { imageIds });
       await baseVolume.load();
 
       // Full TotalSeg volume.
@@ -333,7 +261,7 @@ export default function EducationLearningPage() {
       fullSegVolumeRef.current = fullSeg;
 
       // Derived labelmap overlay.
-      const derived = await volumeLoader.createAndCacheDerivedLabelmapVolume(VOLUME_ID, {
+      const derived = await volumeLoader.createAndCacheDerivedLabelmapVolume(LEARNING_VOLUME_ID, {
         volumeId: SEG_SELECTED_LABELMAP_VOLUME_ID,
       });
       await derived.load?.();
@@ -374,7 +302,7 @@ export default function EducationLearningPage() {
       }
 
       try {
-        const re = getRenderingEngine(RENDERING_ENGINE_ID);
+        const re = getRenderingEngine(renderingEngineId ?? toolset.renderingEngineId);
         re?.renderViewports?.(viewportIds);
       } catch {
       }
@@ -418,7 +346,7 @@ export default function EducationLearningPage() {
       }
 
       try {
-        const re = getRenderingEngine(RENDERING_ENGINE_ID);
+        const re = getRenderingEngine(renderingEngineId ?? toolset.renderingEngineId);
         re?.renderViewports?.(viewports.map((v) => v.id));
       } catch {
       }
@@ -434,6 +362,15 @@ export default function EducationLearningPage() {
 
   // Klik do viewportu: nájdi label v full segmentation a nastav ho.
   useEffect(() => {
+    if (!renderingEngineId) return;
+    const re = getRenderingEngine(renderingEngineId);
+    const vpId = activeViewportId ?? viewports[0]?.id;
+    const vp: any = vpId ? re?.getViewport(vpId) : null;
+    const el = (vp?.element as HTMLDivElement | undefined) ?? null;
+    activeViewportElRef.current = el;
+  }, [activeViewportId, renderingEngineId, viewports]);
+
+  useEffect(() => {
     if (!segImageIds.length) return;
 
     const el = activeViewportElRef.current;
@@ -441,7 +378,7 @@ export default function EducationLearningPage() {
 
     const onClick = async (ev: MouseEvent) => {
       try {
-        const re = getRenderingEngine(RENDERING_ENGINE_ID);
+        const re = getRenderingEngine(renderingEngineId ?? toolset.renderingEngineId);
         if (!re) return;
 
         const vpId = activeViewportId ?? viewports[0]?.id;
@@ -478,14 +415,15 @@ export default function EducationLearningPage() {
 
     el.addEventListener("click", onClick);
     return () => el.removeEventListener("click", onClick);
-  }, [activeViewportId, segImageIds, viewports]);
+  }, [activeViewportId, renderingEngineId, segImageIds, toolset.renderingEngineId, viewports]);
 
   const selectedLabelName =
     selectedLabel != null ? TOTALSEG_LABELS[selectedLabel] ?? `label_${selectedLabel}` : null;
 
   return (
-    <div className={`${card} h-full min-h-0 overflow-hidden`}
-      style={{ display: "grid", gridTemplateColumns: "360px 1fr" }}
+    <div
+      className={`${card} h-full min-h-0 overflow-hidden`}
+      style={{ display: "grid", gridTemplateColumns: "360px 56px 1fr" }}
     >
       <div className="h-full min-h-0 overflow-auto border-r border-white/10 p-5">
         <div className="flex items-start justify-between gap-3">
@@ -646,18 +584,22 @@ export default function EducationLearningPage() {
         </div>
       </div>
 
+      <div className="border-r border-white/10 p-2">
+        <LearningToolbar toolGroupId={LEARNING_VOLUME_TOOLGROUP.toolGroupId} />
+      </div>
+
       <div className="h-full min-h-0">
         {!imageIds.length ? (
           <div className="h-full flex items-center justify-center text-sm text-zinc-400">
             Najprv načítaj CT. Potom môžeš pridať TotalSegmentator segmentation.
           </div>
         ) : (
-          <DynamicLayout
-            viewports={viewports}
-            renderingEngineId={RENDERING_ENGINE_ID}
+          <TestingViewer
             imageIds={imageIds}
-            volumeId={VOLUME_ID}
-            showCineButtons={false}
+            activeToolset={toolset}
+            onViewportInfo={(info) => {
+              if (info.renderingEngineId) setRenderingEngineId(info.renderingEngineId);
+            }}
             onViewportActivated={onViewportActivated}
           />
         )}
