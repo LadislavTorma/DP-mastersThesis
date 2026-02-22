@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getRenderingEngine } from "@cornerstonejs/core";
 import * as csTools from "@cornerstonejs/tools";
+import { jsPDF } from "jspdf";
 
 import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { activateTool } from "../viewer/DCMviewer/ToolService";
@@ -22,7 +24,7 @@ import { MPR_TEST, MPR_TEST_CONFIG } from "./testing/mpr/mprConfig";
 import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measuring/MeasuringToolset";
 import MprHintPanel from "./testing/mpr/MprHintPanel";
 import MprResultPanel from "./testing/mpr/MprResultPanel";
-import { readMprPlanes } from "./testing/measuring/mpr";
+import { formatPoint, normalDiffDeg, originDiffMm, readMprPlanes } from "./testing/measuring/mpr";
 import { useMprSession, type StepResult } from "./testing/mpr/useMprSession";
 import {
   clearMprReferences,
@@ -93,6 +95,232 @@ export default function TestingMprPage() {
   const getMprPlanes = useCallback(() => {
     return readMprPlanes(renderingEngineId, toolset.viewports as any);
   }, [renderingEngineId, toolset.viewports]);
+
+  const drawSvgToCanvas = async (
+    ctx: CanvasRenderingContext2D,
+    svg: SVGSVGElement,
+    width: number,
+    height: number
+  ) => {
+    try {
+      const clone = svg.cloneNode(true) as SVGSVGElement;
+      clone.setAttribute("width", String(width));
+      clone.setAttribute("height", String(height));
+      if (!clone.getAttribute("viewBox")) {
+        clone.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      }
+
+      const data = new XMLSerializer().serializeToString(clone);
+      const blob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+
+      await new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          ctx.drawImage(img, 0, 0, width, height);
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        img.src = url;
+      });
+    } catch {
+      // ignore
+    }
+  };
+
+  const captureViewportCanvas = async (viewportId: string) => {
+    try {
+      const engine = getRenderingEngine(renderingEngineId ?? toolset.renderingEngineId);
+      if (!engine) return null;
+      const vp: any = engine.getViewport(viewportId);
+      if (!vp) return null;
+      const element: HTMLElement | null = vp?.element ?? null;
+      const canvases = element ? Array.from(element.querySelectorAll("canvas")) : [];
+      const baseCanvas: HTMLCanvasElement | null =
+        canvases[0] ?? vp?.canvas ?? vp?.getCanvas?.() ?? null;
+      if (!baseCanvas) return null;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = baseCanvas.width;
+      canvas.height = baseCanvas.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+
+      if (canvases.length) {
+        canvases.forEach((layer) => {
+          try {
+            if (layer.width === canvas.width && layer.height === canvas.height) {
+              ctx.drawImage(layer, 0, 0);
+            } else {
+              ctx.drawImage(layer, 0, 0, canvas.width, canvas.height);
+            }
+          } catch {
+            // ignore
+          }
+        });
+      } else {
+        ctx.drawImage(baseCanvas, 0, 0);
+      }
+
+      if (element) {
+        const svgs = Array.from(element.querySelectorAll("svg")) as SVGSVGElement[];
+        for (const svg of svgs) {
+          // Overlay SVGs (crosshair lines) on top of canvas.
+          // eslint-disable-next-line no-await-in-loop
+          await drawSvgToCanvas(ctx, svg, canvas.width, canvas.height);
+        }
+      }
+
+      return canvas;
+    } catch {
+      return null;
+    }
+  };
+
+  const buildMprComposite = async () => {
+    const ids = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL", "VOLUME_3D"];
+    const shots: { id: string; canvas: HTMLCanvasElement | null }[] = [];
+    for (const id of ids) {
+      // eslint-disable-next-line no-await-in-loop
+      const canvas = await captureViewportCanvas(id);
+      shots.push({ id, canvas });
+    }
+    const first = shots.find((s) => s.canvas)?.canvas;
+    if (!first) return null;
+
+    const tileW = first.width;
+    const tileH = first.height;
+    const canvas = document.createElement("canvas");
+    canvas.width = tileW * 2;
+    canvas.height = tileH * 2;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    shots.forEach((s, idx) => {
+      const x = (idx % 2) * tileW;
+      const y = Math.floor(idx / 2) * tileH;
+      if (s.canvas) {
+        ctx.drawImage(s.canvas, x, y);
+      } else {
+        ctx.fillStyle = "#111";
+        ctx.fillRect(x, y, tileW, tileH);
+        ctx.fillStyle = "#bbb";
+        ctx.font = "16px sans-serif";
+        ctx.fillText(s.id, x + 12, y + 24);
+      }
+    });
+
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      width: canvas.width,
+      height: canvas.height,
+    };
+  };
+
+  const exportResultsPdf = async () => {
+    const ref = refForActive;
+    const cand = submittedCandidate;
+    if (!ref || !cand) return;
+
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    let y = 48;
+    const left = 40;
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    const ensureSpace = (needed: number) => {
+      if (y + needed <= pageHeight - 48) return;
+      doc.addPage();
+      y = 48;
+    };
+    const line = (label: string, value: string) => {
+      ensureSpace(14);
+      doc.text(`${label}:`, left, y);
+      doc.text(value, left + 120, y);
+      y += 12;
+    };
+
+    doc.setFontSize(16);
+    doc.text("MPR Lines Test Result", left, y);
+    y += 18;
+    doc.setFontSize(10);
+
+    line("Test", MPR_TEST.testId);
+    line("Case", activeCase.caseId);
+    line("Task", `${activeTask.taskId} - ${activeTask.title}`);
+    line("Result", stepResult.passed ? "OK" : "FAIL");
+    if (stepResult.message) line("Message", stepResult.message);
+    line("Viewport", activeViewportId ?? "n/a");
+
+    y += 6;
+    const refMpr = ref.mprPlanes ?? [];
+    const candMpr = cand.mprPlanes ?? [];
+    const planeMap = (arr: any[]) => {
+      const map = new Map<string, { origin: number[] | null; normal: number[] | null }>();
+      arr.forEach((p) => map.set(p.viewportId, { origin: p.origin, normal: p.normal }));
+      return map;
+    };
+
+    const refMap = planeMap(refMpr as any[]);
+    const candMap = planeMap(candMpr as any[]);
+    const ids = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"];
+    for (const id of ids) {
+      const r = refMap.get(id);
+      const c = candMap.get(id);
+      const oDiff = originDiffMm(r?.origin ?? null, c?.origin ?? null);
+      const nDiff = normalDiffDeg(r?.normal ?? null, c?.normal ?? null);
+      line(`${id} origin`, formatPoint(c?.origin ?? null));
+      line(`${id} normal`, formatPoint(c?.normal ?? null));
+      line(
+        `${id} diff`,
+        `${oDiff !== null ? oDiff.toFixed(2) + " mm" : "n/a"}, ${nDiff !== null ? nDiff.toFixed(2) + "°" : "n/a"}`
+      );
+    }
+
+    const composite = await buildMprComposite();
+    if (composite) {
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const maxWidth = pageWidth - left * 2;
+      const img = new Image();
+
+      img.onload = () => {
+        const ratio = img.width / img.height || 1;
+        const imgWidth = Math.min(maxWidth, img.width);
+        const imgHeight = imgWidth / ratio;
+        ensureSpace(imgHeight + 10);
+        doc.addImage(composite.dataUrl, "PNG", left, y, imgWidth, imgHeight);
+        y += imgHeight + 8;
+
+        ensureSpace(30);
+        doc.setFontSize(10);
+        doc.text("Legenda MPR liniek:", left, y);
+        y += 12;
+        doc.setFillColor(191, 33, 47);
+        doc.rect(left, y - 8, 10, 10, "F");
+        doc.text("Axial", left + 16, y);
+        doc.setFillColor(0, 111, 60);
+        doc.rect(left + 70, y - 8, 10, 10, "F");
+        doc.text("Sagittal", left + 86, y);
+        doc.setFillColor(38, 75, 150);
+        doc.rect(left + 160, y - 8, 10, 10, "F");
+        doc.text("Coronal", left + 176, y);
+
+        doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
+      };
+
+      img.onerror = () => {
+        doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
+      };
+
+      img.src = composite.dataUrl;
+      return;
+    }
+
+    doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
+  };
 
   const {
     candidate,
@@ -308,6 +536,7 @@ export default function TestingMprPage() {
           refForActive={refForActive}
           resultCandidate={submittedCandidate}
           activeViewportId={activeViewportId}
+          onExportPdf={exportResultsPdf}
         />
       );
     },

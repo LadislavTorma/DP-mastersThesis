@@ -21,12 +21,14 @@ export default function SegmentationResultPanel({
   activeTask,
   refForActive,
   resultCandidate,
+  onExportPdf,
 }: {
   helpSectionClass: string;
   stepResult: StepResult;
   activeTask: SegmentationTask;
   refForActive?: SegmentationReferenceEntry;
   resultCandidate: SegmentationCandidate | null;
+  onExportPdf?: () => void;
 }) {
   const refCount = refForActive?.voxelCount;
   const candCount = resultCandidate?.voxelCount;
@@ -85,6 +87,16 @@ export default function SegmentationResultPanel({
             <span className="text-zinc-500"> (tol {activeTask.centroidToleranceMm} mm)</span>
           </div>
         </div>
+
+        {onExportPdf ? (
+          <button
+            type="button"
+            onClick={onExportPdf}
+            className="mt-2 w-full rounded-lg border border-white/10 bg-white/10 px-3 py-2 text-sm text-zinc-100 hover:bg-white/20"
+          >
+            Export výsledkov (PDF)
+          </button>
+        ) : null}
       </div>
     </>
   );

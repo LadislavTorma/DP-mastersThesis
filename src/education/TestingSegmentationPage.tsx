@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as csCore from "@cornerstonejs/core";
+import { getRenderingEngine } from "@cornerstonejs/core";
+import { jsPDF } from "jspdf";
 import * as csTools from "@cornerstonejs/tools";
 
 import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
@@ -14,12 +16,17 @@ import {
 import TestingHelpModal from "./TestingHelpModal";
 import TestingSegmentationToolbar from "./TestingSegmentationToolbar";
 
-import TestingLeftPanel, { testingBtnClassName } from "./testing/core/TestingLeftPanel";
+import TestingLeftPanel, {
+  testingBtnClassName,
+} from "./testing/core/TestingLeftPanel";
 import TestingViewer from "./testing/core/TestingViewer";
 import { useDatasetLoader } from "./testing/core/useDatasetLoader";
 import { useTestingHelpModal } from "./testing/core/useTestingHelpModal";
 
-import { SEGMENTATION_TEST, SEGMENTATION_TEST_CONFIG } from "./testing/segmentation/segmentationConfig";
+import {
+  SEGMENTATION_TEST,
+  SEGMENTATION_TEST_CONFIG,
+} from "./testing/segmentation/segmentationConfig";
 import {
   SEGMENTATION_VOLUME_TOOLGROUP,
   useSegmentationToolset,
@@ -27,7 +34,10 @@ import {
 } from "./testing/segmentation/SegmentationToolset";
 import SegmentationHintPanel from "./testing/segmentation/SegmentationHintPanel";
 import SegmentationResultPanel from "./testing/segmentation/SegmentationResultPanel";
-import { useSegmentationSession, type StepResult } from "./testing/segmentation/useSegmentationSession";
+import {
+  useSegmentationSession,
+  type StepResult,
+} from "./testing/segmentation/useSegmentationSession";
 import {
   clearSegmentationReferences,
   downloadSegmentationReferences,
@@ -35,7 +45,10 @@ import {
   loadSegmentationReferences,
   type SegmentationReferenceEntry,
 } from "./testing/segmentation/segmentationStorage";
-import { clearSegmentationData, computeSegmentationStats } from "./testing/segmentation/segmentationUtils";
+import {
+  clearSegmentationData,
+  computeSegmentationStats,
+} from "./testing/segmentation/segmentationUtils";
 
 const card =
   "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
@@ -68,12 +81,18 @@ export default function TestingSegmentationPage() {
   });
   const toolset = useSegmentationToolset();
 
-  const [refs, setRefs] = useState<Record<string, Record<string, SegmentationReferenceEntry>>>({});
-  const [results, setResults] = useState<Record<string, StepResult>>(getInitialResults());
+  const [refs, setRefs] = useState<
+    Record<string, Record<string, SegmentationReferenceEntry>>
+  >({});
+  const [results, setResults] = useState<Record<string, StepResult>>(
+    getInitialResults()
+  );
 
   const [imageIds, setImageIds] = useState<string[]>([]);
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
-  const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(null);
+  const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(
+    null
+  );
 
   const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
   const [isPickingFiles, setIsPickingFiles] = useState(false);
@@ -82,7 +101,9 @@ export default function TestingSegmentationPage() {
   const [viewerResetSignal, setViewerResetSignal] = useState(0);
 
   const [taskStarted, setTaskStarted] = useState(false);
-  const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
+  const [renderingEngineId, setRenderingEngineId] = useState<
+    string | undefined
+  >(undefined);
 
   const pendingAutoLoadStepRef = useRef<number | null>(null);
   const author = useMemo(() => isAuthorMode(), []);
@@ -99,11 +120,175 @@ export default function TestingSegmentationPage() {
   const derivedLabelmapVolumeRef = useRef<any>(null);
   const activeSegmentationIdRef = useRef<string | null>(null);
 
-  const viewportIds = useMemo(() => toolset.viewports.map((vp: any) => vp.id), [toolset.viewports]);
+  const viewportIds = useMemo(
+    () => toolset.viewports.map((vp: any) => vp.id),
+    [toolset.viewports]
+  );
 
   const getSegmentationStats = useCallback(() => {
     return computeSegmentationStats(derivedLabelmapVolumeRef.current);
   }, []);
+
+  const captureViewportScreenshot = () => {
+    try {
+      const engine = getRenderingEngine(
+        renderingEngineId ?? toolset.renderingEngineId
+      );
+      if (!engine) return null;
+      const viewportId = (toolset.viewports as any[])[0]?.id;
+      if (!viewportId) return null;
+      const vp: any = engine.getViewport(viewportId);
+      const baseCanvas: HTMLCanvasElement | null =
+        vp?.canvas ??
+        vp?.getCanvas?.() ??
+        vp?.element?.querySelector?.("canvas") ??
+        null;
+      if (!baseCanvas) return null;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = baseCanvas.width;
+      canvas.height = baseCanvas.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(baseCanvas, 0, 0);
+      return canvas.toDataURL("image/png");
+    } catch {
+      return null;
+    }
+  };
+
+  const exportResultsPdf = () => {
+    const ref = refForActive;
+    const cand = submittedCandidate;
+    if (!ref || !cand) return;
+
+    const diffPct =
+      ref.voxelCount > 0
+        ? (Math.abs(ref.voxelCount - cand.voxelCount) / ref.voxelCount) * 100
+        : null;
+    const centroidDiff =
+      ref.centroidMm && cand.centroidMm
+        ? Math.sqrt(
+            Math.pow(ref.centroidMm[0] - cand.centroidMm[0], 2) +
+              Math.pow(ref.centroidMm[1] - cand.centroidMm[1], 2) +
+              Math.pow(ref.centroidMm[2] - cand.centroidMm[2], 2)
+          )
+        : null;
+
+    const volumeOk =
+      diffPct !== null ? diffPct <= activeTask.volumeTolerancePct : null;
+    const centroidOk =
+      centroidDiff !== null
+        ? centroidDiff <= activeTask.centroidToleranceMm
+        : null;
+
+    const screenshot = captureViewportScreenshot();
+
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    let y = 48;
+    const left = 40;
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    const setColor = (rgb: [number, number, number]) =>
+      doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+    const resetColor = () => doc.setTextColor(20, 20, 20);
+    const ensureSpace = (needed: number) => {
+      if (y + needed <= pageHeight - 48) return;
+      doc.addPage();
+      y = 48;
+    };
+    const sectionTitle = (label: string) => {
+      ensureSpace(22);
+      doc.setFontSize(12);
+      resetColor();
+      doc.text(label, left, y);
+      y += 14;
+      doc.setFontSize(10);
+    };
+    const line = (
+      label: string,
+      value: string,
+      color?: [number, number, number]
+    ) => {
+      ensureSpace(14);
+      resetColor();
+      doc.text(`${label}:`, left, y);
+      if (color) setColor(color);
+      doc.text(value, left + 90, y);
+      resetColor();
+      y += 12;
+    };
+
+    doc.setFontSize(16);
+    doc.text("Segmentation Test Result", left, y);
+    y += 18;
+
+    doc.setFontSize(10);
+    line("Test", SEGMENTATION_TEST.testId);
+    line("Case", activeCase.caseId);
+    line("Task", `${activeTask.taskId} - ${activeTask.title}`);
+    line(
+      "Result",
+      stepResult.passed ? "OK" : "FAIL",
+      stepResult.passed ? [16, 185, 129] : [239, 68, 68]
+    );
+    if (stepResult.message) line("Message", stepResult.message);
+
+    y += 8;
+    sectionTitle("Objem");
+    line("Voxely", `${cand.voxelCount}`, [16, 185, 129]);
+    line("Referencia", `${ref.voxelCount}`, [245, 158, 11]);
+    line(
+      "Rozdiel",
+      diffPct !== null
+        ? `${diffPct.toFixed(1)}% (tol ${activeTask.volumeTolerancePct}%)`
+        : "n/a",
+      volumeOk === null ? undefined : volumeOk ? [16, 185, 129] : [239, 68, 68]
+    );
+
+    y += 6;
+    sectionTitle("Centroid");
+    line(
+      "Segmentacia",
+      cand.centroidMm ? cand.centroidMm.map((v) => v.toFixed(1)).join(", ") : "n/a",
+      [16, 185, 129]
+    );
+    line(
+      "Referencia",
+      ref.centroidMm ? ref.centroidMm.map((v) => v.toFixed(1)).join(", ") : "n/a",
+      [245, 158, 11]
+    );
+    line(
+      "Diff",
+      centroidDiff !== null
+        ? `${centroidDiff.toFixed(1)} mm (tol ${activeTask.centroidToleranceMm} mm)`
+        : "n/a",
+      centroidOk === null ? undefined : centroidOk ? [16, 185, 129] : [239, 68, 68]
+    );
+
+    if (screenshot) {
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const maxWidth = pageWidth - left * 2;
+      const img = new Image();
+
+      img.onload = () => {
+        const ratio = img.width / img.height || 1;
+        const imgWidth = Math.min(maxWidth, img.width);
+        const imgHeight = imgWidth / ratio;
+        ensureSpace(imgHeight + 10);
+        doc.addImage(screenshot, "PNG", left, y, imgWidth, imgHeight);
+        doc.save(`segmentation_${activeCase.caseId}_${activeTask.taskId}.pdf`);
+      };
+
+      img.onerror = () => {
+        doc.save(`segmentation_${activeCase.caseId}_${activeTask.taskId}.pdf`);
+      };
+
+      img.src = screenshot;
+    } else {
+      doc.save(`segmentation_${activeCase.caseId}_${activeTask.taskId}.pdf`);
+    }
+  };
 
   const {
     candidate,
@@ -145,7 +330,7 @@ export default function TestingSegmentationPage() {
       pendingAutoLoadStepRef.current = null;
       void dataset.load();
     }
-  }, [dataset.load, dataset.reset, stepIndex]);
+  }, [dataset.load, dataset.reset, stepIndex, setCandidate, setSubmittedCandidate]);
 
   useEffect(() => {
     if (!dataset.imageIds.length) {
@@ -222,7 +407,8 @@ export default function TestingSegmentationPage() {
   };
 
   const onSelectSeries = (seriesInstanceUid: string) => {
-    const s = seriesList.find((x) => x.seriesInstanceUid === seriesInstanceUid) ?? null;
+    const s =
+      seriesList.find((x) => x.seriesInstanceUid === seriesInstanceUid) ?? null;
     setSelectedSeries(s);
 
     if (s) setImageIds(sortSeriesImageIds(s));
@@ -236,7 +422,9 @@ export default function TestingSegmentationPage() {
   const clearSegmentation = useCallback(() => {
     clearSegmentationData(derivedLabelmapVolumeRef.current);
     try {
-      const re = (csCore as any).getRenderingEngine?.(renderingEngineId ?? toolset.renderingEngineId);
+      const re = (csCore as any).getRenderingEngine?.(
+        renderingEngineId ?? toolset.renderingEngineId
+      );
       if (re?.renderViewports) re.renderViewports(viewportIds);
     } catch {
       // ignore
@@ -253,15 +441,18 @@ export default function TestingSegmentationPage() {
       `seg_${activeCase.caseId}_${selectedSeries?.seriesInstanceUid ?? "series"}`
     );
 
+    const LABELMAP =
+      (csTools as any)?.Enums?.SegmentationRepresentations?.Labelmap;
+
     const cleanupPrev = () => {
       const prevId = activeSegmentationIdRef.current;
       if (!prevId || prevId === nextSegmentationId) return;
 
       for (const vpId of viewportIds) {
         try {
-          (csTools as any)?.segmentation?.removeSegmentationRepresentations?.(
+          (csTools as any)?.segmentation?.removeLabelmapRepresentation?.(
             vpId,
-            { segmentationId: prevId },
+            prevId,
             true
           );
         } catch {
@@ -283,53 +474,85 @@ export default function TestingSegmentationPage() {
       cleanupPrev();
       if (cancelled) return;
 
+      setError(null);
+
+      // Dolezite. Odstran base volume z cache, aby sa nerecykloval stary dataset.
       try {
-        const baseVolume = await (csCore as any).volumeLoader.createAndCacheVolume(SEGMENTATION_VOLUME_ID, {
-          imageIds,
-        });
-        await baseVolume.load();
+        (csCore as any)?.cache?.removeVolumeLoadObject?.(SEGMENTATION_VOLUME_ID);
       } catch {
+        // ignore
+      }
+
+      // Base volume
+      try {
+        const baseVolume = await (csCore as any).volumeLoader.createAndCacheVolume(
+          SEGMENTATION_VOLUME_ID,
+          { imageIds }
+        );
+        await baseVolume.load();
+      } catch (e: any) {
+        if (!cancelled) {
+          setError(e?.message ?? "Chyba pri createAndCacheVolume pre segmentation.");
+        }
         return;
       }
 
       if (cancelled) return;
 
+      // Derived labelmap volume
       try {
-        const maybePromise = (csCore as any).volumeLoader.createAndCacheDerivedLabelmapVolume(
+        const derived = await (csCore as any).volumeLoader.createAndCacheDerivedLabelmapVolume(
           SEGMENTATION_VOLUME_ID,
           { volumeId: nextSegmentationId }
         );
-        const derived = await Promise.resolve(maybePromise as any);
         derivedLabelmapVolumeRef.current = derived;
         if (derived?.load) await derived.load();
-      } catch {
-        // ignore
+      } catch (e: any) {
+        if (!cancelled) {
+          setError(
+            e?.message ?? "Chyba pri createAndCacheDerivedLabelmapVolume."
+          );
+        }
+        return;
       }
 
       if (cancelled) return;
 
-      const existing = (csTools as any)?.segmentation?.state?.getSegmentation?.(nextSegmentationId);
+      // Segmentation state
+      const existing = (csTools as any)?.segmentation?.state?.getSegmentation?.(
+        nextSegmentationId
+      );
+
       if (!existing) {
-        (csTools as any)?.segmentation?.addSegmentations?.(
-          [
-            {
-              segmentationId: nextSegmentationId,
-              representation: {
-                type: (csTools as any)?.Enums?.SegmentationRepresentations?.Labelmap,
-                data: { volumeId: nextSegmentationId },
+        try {
+          (csTools as any)?.segmentation?.addSegmentations?.(
+            [
+              {
+                segmentationId: nextSegmentationId,
+                representation: {
+                  type: LABELMAP,
+                  data: { volumeId: nextSegmentationId },
+                },
               },
-            },
-          ],
-          true
-        );
+            ],
+            true
+          );
+        } catch (e: any) {
+          if (!cancelled) {
+            setError(e?.message ?? "Chyba pri addSegmentations.");
+          }
+          return;
+        }
       }
 
-      for (let attempt = 0; attempt < 15; attempt += 1) {
+      // Wait for viewports, then attach representation
+      for (let attempt = 0; attempt < 20; attempt += 1) {
         if (cancelled) return;
 
         const renderingEngine = (csCore as any).getRenderingEngine?.(
           renderingEngineId ?? toolset.renderingEngineId
         );
+
         const allReady =
           !!renderingEngine && viewportIds.every((vpId) => !!renderingEngine.getViewport(vpId));
 
@@ -340,31 +563,61 @@ export default function TestingSegmentationPage() {
 
         for (const vpId of viewportIds) {
           try {
-            (csTools as any)?.segmentation?.removeSegmentationRepresentations?.(vpId, {}, true);
-          } catch {
-            // ignore
+            // remove stale reps if present
+            try {
+              (csTools as any)?.segmentation?.removeLabelmapRepresentation?.(
+                vpId,
+                nextSegmentationId,
+                true
+              );
+            } catch {}
+
+            await (csTools as any)?.segmentation?.addLabelmapRepresentationToViewport?.(
+              vpId,
+              [{ segmentationId: nextSegmentationId, type: LABELMAP }]
+            );
+
+            (csTools as any)?.segmentation?.activeSegmentation?.setActiveSegmentation?.(
+              vpId,
+              nextSegmentationId
+            );
+          } catch (e: any) {
+            if (!cancelled) {
+              setError(
+                e?.message ?? "Chyba pri addLabelmapRepresentationToViewport."
+              );
+            }
+            return;
           }
         }
 
-        for (const vpId of viewportIds) {
-          try {
-            const reps = (csTools as any)?.segmentation?.state?.getSegmentationRepresentations?.(
-              vpId,
-              { segmentationId: nextSegmentationId }
-            );
-            if (!reps || reps.length === 0) {
-              (csTools as any)?.segmentation?.addLabelmapRepresentationToViewport?.(vpId, [
-                { segmentationId: nextSegmentationId },
-              ]);
-            }
-          } catch {
-            // ignore
-          }
+        try {
+          (csTools as any)?.segmentation?.segmentIndex?.setActiveSegmentIndex?.(
+            nextSegmentationId,
+            1
+          );
+        } catch {
+          // ignore
         }
 
         activeSegmentationIdRef.current = nextSegmentationId;
+
         clearSegmentation();
+
+        try {
+          const re2 = (csCore as any).getRenderingEngine?.(
+            renderingEngineId ?? toolset.renderingEngineId
+          );
+          re2?.renderViewports?.(viewportIds);
+        } catch {
+          // ignore
+        }
+
         return;
+      }
+
+      if (!cancelled) {
+        setError("Viewporty nie su ready. Segmentacia sa neinitla.");
       }
     };
 
@@ -432,9 +685,10 @@ export default function TestingSegmentationPage() {
       mode === "intro"
         ? "Ako pracovat so Segmentation testom"
         : mode === "hint"
-          ? `Hint — ${activeCase.title}`
-          : `Result — ${activeCase.title}`,
-    getSubtitle: (mode) => (mode === "intro" ? "Education → Testing → Segmentation" : `${activeTask.title}`),
+        ? `Hint. ${activeCase.title}`
+        : `Result. ${activeCase.title}`,
+    getSubtitle: (mode) =>
+      mode === "intro" ? "Education → Testing → Segmentation" : `${activeTask.title}`,
     renderBody: (mode) => {
       if (mode === "intro") {
         return (
@@ -469,6 +723,7 @@ export default function TestingSegmentationPage() {
           activeTask={activeTask}
           refForActive={refForActive}
           resultCandidate={submittedCandidate}
+          onExportPdf={exportResultsPdf}
         />
       );
     },
@@ -479,20 +734,28 @@ export default function TestingSegmentationPage() {
   }, [help]);
 
   const alertNode = uiError ? (
-    <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{uiError}</div>
+    <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+      {uiError}
+    </div>
   ) : null;
 
   const caseItems = SEGMENTATION_TEST_CONFIG.cases.map((c) => {
     const k = `${c.caseId}:${c.tasks[0].taskId}`;
     const r = results[k];
     const badge =
-      r?.status === "submitted" ? (r.passed ? "OK" : "FAIL") : r?.status === "inProgress" ? "RUN" : "TODO";
+      r?.status === "submitted"
+        ? r.passed
+          ? "OK"
+          : "FAIL"
+        : r?.status === "inProgress"
+        ? "RUN"
+        : "TODO";
     const badgeClassName =
       badge === "OK"
         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-100"
         : badge === "FAIL"
-          ? "border-red-500/30 bg-red-500/10 text-red-100"
-          : "border-white/10 bg-black/20 text-zinc-300";
+        ? "border-red-500/30 bg-red-500/10 text-red-100"
+        : "border-white/10 bg-black/20 text-zinc-300";
 
     return {
       caseId: c.caseId,
@@ -514,7 +777,10 @@ export default function TestingSegmentationPage() {
         closeLabel={help.closeLabel}
       />
 
-      <div className={`${card} h-full min-h-0 overflow-hidden`} style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}>
+      <div
+        className={`${card} h-full min-h-0 overflow-hidden`}
+        style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
+      >
         <TestingLeftPanel
           headerTitle="Education = Segmentation test"
           headerSubtitle={`Rezim: ${author ? "author" : "student"}.`}
@@ -538,7 +804,9 @@ export default function TestingSegmentationPage() {
               className={testingBtnClassName}
               type="button"
               disabled={isLoading}
-              onClick={() => help.openHelp(stepResult.status === "submitted" ? "result" : "hint")}
+              onClick={() =>
+                help.openHelp(stepResult.status === "submitted" ? "result" : "hint")
+              }
             >
               {stepResult.status === "submitted" ? "Result" : "Hint"}
             </button>
@@ -546,34 +814,55 @@ export default function TestingSegmentationPage() {
           actions={
             <>
               <div className="grid grid-cols-2 gap-2">
-                <button className={testingBtnClassName} onClick={goPrev} disabled={stepIndex === 0 || isLoading}>
+                <button
+                  className={testingBtnClassName}
+                  onClick={goPrev}
+                  disabled={stepIndex === 0 || isLoading}
+                >
                   Predosle
                 </button>
                 <button
                   className={testingBtnClassName}
                   onClick={goNext}
-                  disabled={stepIndex === SEGMENTATION_TEST_CONFIG.cases.length - 1 || isLoading}
+                  disabled={
+                    stepIndex === SEGMENTATION_TEST_CONFIG.cases.length - 1 ||
+                    isLoading
+                  }
                 >
                   Dalsie
                 </button>
               </div>
 
-              <button className={testingBtnClassName} onClick={startTask} disabled={!imageIds.length || isLoading}>
+              <button
+                className={testingBtnClassName}
+                onClick={startTask}
+                disabled={!imageIds.length || isLoading}
+              >
                 Start task
               </button>
 
-              <button className={testingBtnClassName} onClick={submit} disabled={!taskStarted || isLoading}>
+              <button
+                className={testingBtnClassName}
+                onClick={submit}
+                disabled={!taskStarted || isLoading}
+              >
                 Submit
               </button>
 
               {author ? (
                 <div className="grid grid-cols-2 gap-2">
-                  <button className={testingBtnClassName} onClick={saveRef} disabled={isLoading}>
+                  <button
+                    className={testingBtnClassName}
+                    onClick={saveRef}
+                    disabled={isLoading}
+                  >
                     Ulozit referenciu
                   </button>
                   <button
                     className={testingBtnClassName}
-                    onClick={() => downloadSegmentationReferences(SEGMENTATION_TEST.testId)}
+                    onClick={() =>
+                      downloadSegmentationReferences(SEGMENTATION_TEST.testId)
+                    }
                     disabled={isLoading}
                   >
                     Export JSON
@@ -593,7 +882,10 @@ export default function TestingSegmentationPage() {
                         const f = e.target.files?.[0];
                         if (!f) return;
                         try {
-                          await importSegmentationReferencesFile(SEGMENTATION_TEST.testId, f);
+                          await importSegmentationReferencesFile(
+                            SEGMENTATION_TEST.testId,
+                            f
+                          );
                           setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
                           setError(null);
                         } catch (err: any) {
@@ -629,7 +921,8 @@ export default function TestingSegmentationPage() {
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">
-                    Nie je ulozena. {author ? "Segmentuj a uloz." : "Popros autora o referenciu alebo import."}
+                    Nie je ulozena.{" "}
+                    {author ? "Segmentuj a uloz." : "Popros autora o referenciu alebo import."}
                   </div>
                 )}
               </div>
@@ -637,9 +930,7 @@ export default function TestingSegmentationPage() {
               <div className="rounded-xl border border-white/10 bg-black/10 p-3">
                 <div className="text-xs font-semibold text-zinc-300">Posledna segmentacia</div>
                 {candidate ? (
-                  <div className="mt-1 text-xs text-zinc-100">
-                    Voxely: {candidate.voxelCount}
-                  </div>
+                  <div className="mt-1 text-xs text-zinc-100">Voxely: {candidate.voxelCount}</div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">Zatial nic.</div>
                 )}
@@ -652,7 +943,9 @@ export default function TestingSegmentationPage() {
                     <span className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
                       {stepResult.passed ? "OK" : "FAIL"}
                     </span>
-                    {stepResult.message ? <div className="mt-1 text-[11px] text-zinc-400">{stepResult.message}</div> : null}
+                    {stepResult.message ? (
+                      <div className="mt-1 text-[11px] text-zinc-400">{stepResult.message}</div>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">Zatial neodovzdane.</div>
@@ -670,7 +963,10 @@ export default function TestingSegmentationPage() {
                   className="sr-only"
                   disabled={isLoading}
                 />
-                <label htmlFor="dicom-upload-seg" className={testingBtnClassName + " mt-2 cursor-pointer select-none"}>
+                <label
+                  htmlFor="dicom-upload-seg"
+                  className={testingBtnClassName + " mt-2 cursor-pointer select-none"}
+                >
                   Nahrat vlastne DICOM
                 </label>
                 <div className="mt-2 text-xs text-zinc-400">

@@ -12,6 +12,7 @@ export default function MprResultPanel({
   refForActive,
   resultCandidate,
   activeViewportId,
+  onExportPdf,
 }: {
   helpSectionClass: string;
   stepResult: StepResult;
@@ -19,6 +20,7 @@ export default function MprResultPanel({
   refForActive?: MprReferenceEntry;
   resultCandidate: MprCandidate | null;
   activeViewportId?: string;
+  onExportPdf?: () => void;
 }) {
   const toPlaneMap = (planes?: Plane[]) => {
     const map = new Map<string, { origin: number[] | null; normal: number[] | null }>();
@@ -83,6 +85,16 @@ export default function MprResultPanel({
             );
           })}
         </div>
+
+        {onExportPdf ? (
+          <button
+            type="button"
+            onClick={onExportPdf}
+            className="mt-2 w-full rounded-lg border border-white/10 bg-white/10 px-3 py-2 text-sm text-zinc-100 hover:bg-white/20"
+          >
+            Export výsledkov (PDF)
+          </button>
+        ) : null}
       </div>
     </>
   );

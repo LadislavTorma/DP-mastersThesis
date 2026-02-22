@@ -21,6 +21,7 @@
     "dicomweb-client": "*",
     "gl-matrix": "*",
     "jszip": "*",
+    "jspdf": "^2.5.1",
     "mathjs": "*",
     "lodash": "*",
     "vtk.js": "*",
