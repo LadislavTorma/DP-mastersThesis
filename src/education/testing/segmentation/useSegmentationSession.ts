@@ -72,7 +72,7 @@ export function useSegmentationSession(params: {
   };
 
   const saveRef = () => {
-    const captured = captureCandidate();
+    const captured = candidate ?? captureCandidate();
     if (!captured || captured.voxelCount === 0) {
       onError("Najprv sprav segmentaciu, potom Ulozit referenciu.");
       return;
@@ -88,7 +88,7 @@ export function useSegmentationSession(params: {
   };
 
   const submit = () => {
-    const captured = captureCandidate();
+    const captured = candidate ?? captureCandidate();
     if (!captured || captured.voxelCount === 0) {
       onError("Najprv sprav segmentaciu, potom Submit.");
       return;

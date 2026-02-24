@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
+import { extractImagesFromZip, handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { getRenderingEngine, volumeLoader } from "@cornerstonejs/core";
+import { createNiftiImageIdsAndCacheMetadata } from "@cornerstonejs/nifti-volume-loader";
 import { segmentation, Enums as csToolsEnums } from "@cornerstonejs/tools";
 import {
   buildSeriesIndex,
@@ -15,6 +16,9 @@ import { LEARNING_VOLUME_ID, LEARNING_VOLUME_TOOLGROUP, useLearningToolset } fro
 
 // Plná Totalseg segmentation ako volume načítaná z NIfTI.
 const SEG_FULL_VOLUME_ID = "nifti:totalsegFull";
+
+// Plná labelmap z viacerých mask súborov (merged).
+const SEG_FULL_LABELMAP_VOLUME_ID = "totalsegFullLabelmap";
 
 // Derived labelmap volume, ktorý renderujeme ako overlay (typicky iba vybraný organ).
 const SEG_SELECTED_LABELMAP_VOLUME_ID = "totalsegSelectedLabelmap";
@@ -31,6 +35,18 @@ const field =
   "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
 
 type LabelPickMode = "single" | "all";
+
+function normalizeLabelKey(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/\.nii(\.gz)?$/, "")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+const TOTALSEG_NAME_TO_ID = new Map<string, number>(
+  Object.entries(TOTALSEG_LABELS).map(([id, name]) => [normalizeLabelKey(name), Number(id)])
+);
 
 function getScalarData(volume: any): any | null {
   try {
@@ -84,6 +100,7 @@ export default function EducationLearningPage() {
   const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(null);
 
   const [segImageIds, setSegImageIds] = useState<string[]>([]);
+  const [segMaskFiles, setSegMaskFiles] = useState<File[]>([]);
 
   const [isLoadingCt, setIsLoadingCt] = useState(false);
   const [isLoadingSeg, setIsLoadingSeg] = useState(false);
@@ -160,6 +177,7 @@ export default function EducationLearningPage() {
 
       const ids = await handleFileUpload(file);
       if (!ids?.length) throw new Error("Segmentation demo je prázdne alebo sa nedalo spracovať.");
+      setSegMaskFiles([]);
       setSegImageIds(ids);
     } catch (e: any) {
       setError(e?.message ?? "Chyba pri načítaní segmentation demo.");
@@ -194,9 +212,39 @@ export default function EducationLearningPage() {
     setError(null);
     setIsLoadingSeg(true);
     try {
-      const ids = await handleFileUpload(file);
-      if (!ids?.length) throw new Error("Segmentation súbor je prázdny alebo sa nedal spracovať.");
-      setSegImageIds(ids);
+      const lowerName = file.name.toLowerCase();
+      const isZip =
+        (file.type.includes("zip") || lowerName.endsWith(".zip")) &&
+        file.type !== "application/x-gzip" &&
+        file.type !== "application/gzip";
+
+      if (isZip) {
+        const files = await extractImagesFromZip(file as File);
+        const niftiFiles = files.filter((f) => {
+          const n = f.name.toLowerCase();
+          return n.endsWith(".nii") || n.endsWith(".nii.gz");
+        });
+
+        if (!niftiFiles.length) {
+          throw new Error("V ZIPe neboli ziadne .nii/.nii.gz subory.");
+        }
+
+        if (niftiFiles.length === 1) {
+          const ids = await handleFileUpload(niftiFiles[0]);
+          if (!ids?.length)
+            throw new Error("Segmentation subor je prazdny alebo sa nedal spracovat.");
+          setSegMaskFiles([]);
+          setSegImageIds(ids);
+        } else {
+          setSegImageIds([]);
+          setSegMaskFiles(niftiFiles);
+        }
+      } else {
+        const ids = await handleFileUpload(file);
+        if (!ids?.length) throw new Error("Segmentation súbor je prázdny alebo sa nedal spracovať.");
+        setSegMaskFiles([]);
+        setSegImageIds(ids);
+      }
     } catch (e: any) {
       setError(e?.message ?? "Chyba pri nahratí segmentation.");
     } finally {
@@ -208,12 +256,13 @@ export default function EducationLearningPage() {
   useEffect(() => {
     setSelectedLabel(null);
     setSegImageIds([]);
+    setSegMaskFiles([]);
   }, [selectedSeries?.seriesInstanceUid]);
 
   // Initializácia Totalseg overlay.
   useEffect(() => {
     if (!imageIds.length) return;
-    if (!segImageIds.length) return;
+    if (!segImageIds.length && !segMaskFiles.length) return;
     if (!canMpr) return;
 
     let cancelled = false;
@@ -253,12 +302,91 @@ export default function EducationLearningPage() {
       const baseVolume = await volumeLoader.createAndCacheVolume(LEARNING_VOLUME_ID, { imageIds });
       await baseVolume.load();
 
-      // Full TotalSeg volume.
-      const fullSeg = await volumeLoader.createAndCacheVolume(SEG_FULL_VOLUME_ID, {
-        imageIds: segImageIds,
-      });
-      await fullSeg.load();
-      fullSegVolumeRef.current = fullSeg;
+      if (segMaskFiles.length) {
+        const fullLabelmap = await volumeLoader.createAndCacheDerivedLabelmapVolume(
+          LEARNING_VOLUME_ID,
+          { volumeId: SEG_FULL_LABELMAP_VOLUME_ID }
+        );
+        await fullLabelmap.load?.();
+        const fullData = getScalarData(fullLabelmap);
+        const fullDims = getDimensions(fullLabelmap);
+        if (!fullData || !fullDims) {
+          throw new Error("Nepodarilo sa nacitat labelmap data pre masky.");
+        }
+
+        fullData.fill(0);
+
+        const unknownFiles: string[] = [];
+        const mismatchedFiles: string[] = [];
+        let appliedCount = 0;
+
+        for (const f of segMaskFiles) {
+          const labelId = TOTALSEG_NAME_TO_ID.get(normalizeLabelKey(f.name));
+          if (!labelId) {
+            unknownFiles.push(f.name);
+            continue;
+          }
+
+          const maskImageIds = await createNiftiImageIdsAndCacheMetadata({
+            url: URL.createObjectURL(f),
+          });
+
+          const maskVolumeId = `nifti:mask:${labelId}:${f.name}`;
+          const maskVol = await volumeLoader.createAndCacheVolume(maskVolumeId, {
+            imageIds: maskImageIds,
+          });
+          await maskVol.load();
+
+          const maskData = getScalarData(maskVol);
+          const maskDims = getDimensions(maskVol);
+          if (!maskData || !maskDims) {
+            mismatchedFiles.push(f.name);
+            continue;
+          }
+
+          if (
+            maskDims[0] !== fullDims[0] ||
+            maskDims[1] !== fullDims[1] ||
+            maskDims[2] !== fullDims[2]
+          ) {
+            mismatchedFiles.push(f.name);
+            continue;
+          }
+
+          const N = maskData.length;
+          const chunk = 1_000_000;
+          for (let i = 0; i < N; i += chunk) {
+            const end = Math.min(N, i + chunk);
+            for (let j = i; j < end; j++) {
+              if (maskData[j] > 0) fullData[j] = labelId;
+            }
+            await new Promise((r) => setTimeout(r, 0));
+          }
+
+          appliedCount += 1;
+        }
+
+        if (!appliedCount) {
+          throw new Error("Nepodarilo sa naplnit labelmap z mask suborov.");
+        }
+
+        if (unknownFiles.length || mismatchedFiles.length) {
+          const parts = [] as string[];
+          if (unknownFiles.length) parts.push(`nezname masky: ${unknownFiles.slice(0, 4).join(", ")}`);
+          if (mismatchedFiles.length)
+            parts.push(`nesedia rozmery: ${mismatchedFiles.slice(0, 4).join(", ")}`);
+          setError(`Niektore masky sa nepodarilo nacitat (${parts.join("; ")}).`);
+        }
+
+        fullSegVolumeRef.current = fullLabelmap;
+      } else {
+        // Full TotalSeg volume.
+        const fullSeg = await volumeLoader.createAndCacheVolume(SEG_FULL_VOLUME_ID, {
+          imageIds: segImageIds,
+        });
+        await fullSeg.load();
+        fullSegVolumeRef.current = fullSeg;
+      }
 
       // Derived labelmap overlay.
       const derived = await volumeLoader.createAndCacheDerivedLabelmapVolume(LEARNING_VOLUME_ID, {
@@ -290,14 +418,31 @@ export default function EducationLearningPage() {
             type: csToolsEnums.SegmentationRepresentations.Labelmap,
           },
         ]);
+
+        try {
+          segmentation.activeSegmentation?.setActiveSegmentation?.(vpId, SEGMENTATION_ID);
+        } catch {
+        }
       }
 
       activeSegmentationIdRef.current = SEGMENTATION_ID;
+
+      try {
+        segmentation.segmentIndex?.setActiveSegmentIndex?.(SEGMENTATION_ID, 1);
+      } catch {
+      }
 
       // Default: vypni všetko, čakáme na výber.
       try {
         const d = getScalarData(derivedLabelmapVolumeRef.current);
         if (d) d.fill(0);
+      } catch {
+      }
+
+      try {
+        segmentation.triggerSegmentationEvents?.triggerSegmentationDataModified?.(
+          SEGMENTATION_ID
+        );
       } catch {
       }
 
@@ -315,7 +460,7 @@ export default function EducationLearningPage() {
     return () => {
       cancelled = true;
     };
-  }, [imageIds, segImageIds, canMpr, viewports]);
+  }, [imageIds, segImageIds, segMaskFiles, canMpr, viewports]);
 
   const applyLabelToOverlay = async (label: number | null) => {
     try {
@@ -346,6 +491,13 @@ export default function EducationLearningPage() {
       }
 
       try {
+        segmentation.triggerSegmentationEvents?.triggerSegmentationDataModified?.(
+          SEGMENTATION_ID
+        );
+      } catch {
+      }
+
+      try {
         const re = getRenderingEngine(renderingEngineId ?? toolset.renderingEngineId);
         re?.renderViewports?.(viewports.map((v) => v.id));
       } catch {
@@ -356,9 +508,9 @@ export default function EducationLearningPage() {
 
   // Keď zmeníš label alebo režim, prepočítaj overlay.
   useEffect(() => {
-    if (!segImageIds.length) return;
+    if (!segImageIds.length && !segMaskFiles.length) return;
     void applyLabelToOverlay(selectedLabel);
-  }, [selectedLabel, pickMode]);
+  }, [selectedLabel, pickMode, segMaskFiles.length, segImageIds.length]);
 
   // Klik do viewportu: nájdi label v full segmentation a nastav ho.
   useEffect(() => {
@@ -371,7 +523,7 @@ export default function EducationLearningPage() {
   }, [activeViewportId, renderingEngineId, viewports]);
 
   useEffect(() => {
-    if (!segImageIds.length) return;
+    if (!segImageIds.length && !segMaskFiles.length) return;
 
     const el = activeViewportElRef.current;
     if (!el) return;
@@ -507,7 +659,7 @@ export default function EducationLearningPage() {
               Nahrať seg (.nii/.nii.gz)
               <input
                 type="file"
-                accept=".nii,.nii.gz,application/gzip,application/octet-stream"
+                accept=".nii,.nii.gz,.zip,application/zip,application/gzip,application/octet-stream"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];

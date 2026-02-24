@@ -126,8 +126,43 @@ export default function TestingSegmentationPage() {
   );
 
   const getSegmentationStats = useCallback(() => {
+    let segId = activeSegmentationIdRef.current;
+
+    if (!segId) {
+      try {
+        const primaryVpId = viewportIds[0];
+        const activeSeg = primaryVpId
+          ? (csTools as any)?.segmentation?.activeSegmentation?.getActiveSegmentation?.(
+              primaryVpId
+            )
+          : null;
+        segId = activeSeg?.segmentationId ?? null;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (segId) {
+      try {
+        const seg = (csTools as any)?.segmentation?.state?.getSegmentation?.(segId);
+        const labelmapData = seg?.representationData?.Labelmap;
+        const volumeId = labelmapData?.volumeId;
+        let volume = volumeId ? (csCore as any)?.cache?.getVolume?.(volumeId) : null;
+
+        if (!volume && Array.isArray(labelmapData?.imageIds) && labelmapData.imageIds.length > 0) {
+          const firstImageId = labelmapData.imageIds[0];
+          volume = (csCore as any)?.cache?.getVolumeContainingImageId?.(firstImageId) ?? null;
+        }
+
+        const statsFromCache = volume ? computeSegmentationStats(volume) : null;
+        if (statsFromCache) return statsFromCache;
+      } catch {
+        // ignore
+      }
+    }
+
     return computeSegmentationStats(derivedLabelmapVolumeRef.current);
-  }, []);
+  }, [viewportIds]);
 
   const captureViewportScreenshot = () => {
     try {
@@ -310,6 +345,46 @@ export default function TestingSegmentationPage() {
     onOpenResult: () => openResultRef.current(),
     getSegmentationStats,
   });
+
+  useEffect(() => {
+    const E = (csTools as any)?.Enums?.Events;
+    const target = (csCore as any)?.eventTarget;
+    if (!target?.addEventListener) return;
+
+    const ev1 =
+      E?.SEGMENTATION_DATA_MODIFIED ??
+      E?.SEGMENTATION_MODIFIED ??
+      "CORNERSTONE_TOOLS_SEGMENTATION_DATA_MODIFIED";
+
+    const ev2 = E?.SEGMENTATION_MODIFIED ?? "CORNERSTONE_TOOLS_SEGMENTATION_MODIFIED";
+
+    const handler = (evt: any) => {
+      const segIdFromEvent = evt?.detail?.segmentationId;
+      if (!activeSegmentationIdRef.current && segIdFromEvent) {
+        activeSegmentationIdRef.current = segIdFromEvent;
+      }
+
+      const activeSegId = activeSegmentationIdRef.current;
+      if (activeSegId && segIdFromEvent && segIdFromEvent !== activeSegId) return;
+
+      const stats = getSegmentationStats();
+      if (!stats || !stats.voxelCount || stats.voxelCount <= 0) {
+        setCandidate(null);
+        return;
+      }
+
+      setCandidate(stats);
+      setError(null);
+    };
+
+    target.addEventListener(ev1, handler);
+    target.addEventListener(ev2, handler);
+
+    return () => {
+      target.removeEventListener(ev1, handler);
+      target.removeEventListener(ev2, handler);
+    };
+  }, [getSegmentationStats, setCandidate, setError]);
 
   useEffect(() => {
     setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));

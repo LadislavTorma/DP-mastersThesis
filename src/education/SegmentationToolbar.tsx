@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import * as csTools from "@cornerstonejs/tools";
 import { activateTool, isToolActive } from "../viewer/DCMviewer/ToolService";
 import {
   FaAdjust,
@@ -16,6 +17,7 @@ type ToolButton = {
 };
 
 export default function SegmentationToolbar({ toolGroupId }: { toolGroupId: string }) {
+  const [brushSize, setBrushSize] = useState(8);
   const btnBase =
     "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition";
 
@@ -31,6 +33,21 @@ export default function SegmentationToolbar({ toolGroupId }: { toolGroupId: stri
     ],
     []
   );
+
+  useEffect(() => {
+    const toolGroup = (csTools as any)?.ToolGroupManager?.getToolGroup?.(toolGroupId);
+    if (!toolGroup) return;
+    try {
+      toolGroup.setToolConfiguration("Brush", { brushSize });
+    } catch {
+      // ignore
+    }
+    try {
+      toolGroup.setToolConfiguration("SphereBrush", { brushSize });
+    } catch {
+      // ignore
+    }
+  }, [brushSize, toolGroupId]);
 
   return (
     <div className="flex flex-col items-center gap-2">
@@ -51,6 +68,19 @@ export default function SegmentationToolbar({ toolGroupId }: { toolGroupId: stri
           </button>
         );
       })}
+
+      <div className="mt-2 w-full">
+        <div className="text-[11px] text-zinc-300">Brush size: {brushSize}</div>
+        <input
+          type="range"
+          min={1}
+          max={60}
+          step={1}
+          value={brushSize}
+          onChange={(e) => setBrushSize(Number(e.target.value))}
+          className="mt-1 w-full"
+        />
+      </div>
     </div>
   );
 }
