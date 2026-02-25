@@ -26,6 +26,8 @@ import MprHintPanel from "./testing/mpr/MprHintPanel";
 import MprResultPanel from "./testing/mpr/MprResultPanel";
 import { formatPoint, normalDiffDeg, originDiffMm, readMprPlanes } from "./testing/measuring/mpr";
 import { useMprSession, type StepResult } from "./testing/mpr/useMprSession";
+import { useAuth } from "../auth/AuthContext";
+import { useAttemptReporter } from "./testing/useAttemptReporter";
 import {
   clearMprReferences,
   downloadMprReferences,
@@ -47,11 +49,6 @@ function getInitialResults(): Record<string, StepResult> {
     }
   }
   return out;
-}
-
-function isAuthorMode(): boolean {
-  const sp = new URLSearchParams(window.location.search);
-  return sp.get("author") === "1";
 }
 
 export default function TestingMprPage() {
@@ -82,10 +79,10 @@ export default function TestingMprPage() {
   const [activeViewportId, setActiveViewportId] = useState<string | undefined>(undefined);
 
   const pendingAutoLoadStepRef = useRef<number | null>(null);
-  const author = useMemo(() => isAuthorMode(), []);
+  const { role } = useAuth();
+  const author = useMemo(() => role === "PROFESSOR", [role]);
 
   const isLoading = dataset.status === "loading" || isPickingFiles;
-  const uiError = error ?? dataset.error ?? null;
 
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
@@ -343,6 +340,17 @@ export default function TestingMprPage() {
     getMprPlanes,
     getActiveViewportId: () => activeViewportId,
   });
+
+  const { isSubmitting, submitError } = useAttemptReporter({
+    testId: MPR_TEST.testId,
+    stepKey,
+    activeCaseId: activeCase.caseId,
+    activeTaskId: activeTask.taskId,
+    stepResult,
+    results,
+  });
+
+  const uiError = error ?? dataset.error ?? submitError ?? null;
 
   useEffect(() => {
     setRefs(loadMprReferences(MPR_TEST.testId));
@@ -630,7 +638,11 @@ export default function TestingMprPage() {
                 Start task
               </button>
 
-              <button className={testingBtnClassName} onClick={submit} disabled={!taskStarted || isLoading}>
+              <button
+                className={testingBtnClassName}
+                onClick={submit}
+                disabled={!taskStarted || isLoading || isSubmitting}
+              >
                 Submit
               </button>
 

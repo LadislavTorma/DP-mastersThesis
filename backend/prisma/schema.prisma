@@ -1,0 +1,72 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  PROFESSOR
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  passwordHash  String
+  fullName      String
+  role          UserRole
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  authoredTests Test[]         @relation("TestAuthor")
+  attempts      TestAttempt[]
+  refreshTokens RefreshToken[]
+}
+
+model Test {
+  id          String        @id
+  slug        String        @unique
+  title       String
+  modality    String
+  isPublished Boolean       @default(true)
+  authorId    String?
+  author      User?         @relation("TestAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  attempts    TestAttempt[]
+}
+
+model TestAttempt {
+  id           String   @id @default(cuid())
+  userId       String
+  testId       String
+  scorePercent Float
+  passedCount  Int
+  totalTasks   Int
+  summaryJson  Json?
+  startedAt    DateTime?
+  finishedAt   DateTime
+  durationSec  Int?
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  test         Test     @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@index([userId, testId])
+  @@index([testId])
+  @@index([finishedAt])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}

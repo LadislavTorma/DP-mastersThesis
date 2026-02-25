@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import "./index.css";
 import App from "./App.tsx";
 import { cornerstoneInit } from "./viewer/cornerstoneinit";
+import { AuthProvider } from "./auth/AuthContext";
 
 (async () => {
   await cornerstoneInit();
@@ -11,7 +12,9 @@ import { cornerstoneInit } from "./viewer/cornerstoneinit";
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <BrowserRouter>
-        <App />
+        <AuthProvider>
+          <App />
+        </AuthProvider>
       </BrowserRouter>
     </StrictMode>
   );

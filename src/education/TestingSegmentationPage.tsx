@@ -38,6 +38,8 @@ import {
   useSegmentationSession,
   type StepResult,
 } from "./testing/segmentation/useSegmentationSession";
+import { useAuth } from "../auth/AuthContext";
+import { useAttemptReporter } from "./testing/useAttemptReporter";
 import {
   clearSegmentationReferences,
   downloadSegmentationReferences,
@@ -63,11 +65,6 @@ function getInitialResults(): Record<string, StepResult> {
     }
   }
   return out;
-}
-
-function isAuthorMode(): boolean {
-  const sp = new URLSearchParams(window.location.search);
-  return sp.get("author") === "1";
 }
 
 export default function TestingSegmentationPage() {
@@ -106,10 +103,10 @@ export default function TestingSegmentationPage() {
   >(undefined);
 
   const pendingAutoLoadStepRef = useRef<number | null>(null);
-  const author = useMemo(() => isAuthorMode(), []);
+  const { role } = useAuth();
+  const author = useMemo(() => role === "PROFESSOR", [role]);
 
   const isLoading = dataset.status === "loading" || isPickingFiles;
-  const uiError = error ?? dataset.error ?? null;
 
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
@@ -345,6 +342,17 @@ export default function TestingSegmentationPage() {
     onOpenResult: () => openResultRef.current(),
     getSegmentationStats,
   });
+
+  const { isSubmitting, submitError } = useAttemptReporter({
+    testId: SEGMENTATION_TEST.testId,
+    stepKey,
+    activeCaseId: activeCase.caseId,
+    activeTaskId: activeTask.taskId,
+    stepResult,
+    results,
+  });
+
+  const uiError = error ?? dataset.error ?? submitError ?? null;
 
   useEffect(() => {
     const E = (csTools as any)?.Enums?.Events;
@@ -919,7 +927,7 @@ export default function TestingSegmentationPage() {
               <button
                 className={testingBtnClassName}
                 onClick={submit}
-                disabled={!taskStarted || isLoading}
+                disabled={!taskStarted || isLoading || isSubmitting}
               >
                 Submit
               </button>

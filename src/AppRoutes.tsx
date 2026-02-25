@@ -15,6 +15,9 @@ import TestingMeasuringPage from "./education/TestingMeasuringPage";
 import TestingSegmentationPage from "./education/TestingSegmentationPage";
 import TestingMprPage from "./education/TestingMprPage";
 import TestingTbd2Page from "./education/TestingTbd2Page";
+import LoginPage from "./pages/LoginPage";
+import StudentDashboardPage from "./pages/StudentDashboardPage";
+import { RequireAuth, RoleHomeRedirect } from "./auth/RouteGuards";
 
 function Placeholder({ title }: { title: string }) {
   // Jednoduchý „placeholder“ komponent pre stránky, ktoré ešte nie sú implementované.
@@ -32,14 +35,22 @@ export default function AppRoutes() {
   // Všetky vnorené route-y sú obalené AppLayoutom, aby mali jednotný layout.
   return (
     <Routes>
+      <Route path="/login" element={<LoginPage />} />
+
       {/* Route bez path = "layout route"; jeho element sa renderuje vždy a vnútri používa <Outlet /> */}
-      <Route element={<AppLayout />}>
+      <Route
+        element={
+          <RequireAuth>
+            <AppLayout />
+          </RequireAuth>
+        }
+      >
         {/* Predvolená domovská URL presmeruje na viewer */}
-        <Route path="/" element={<Navigate to="/about" replace />} />
+        <Route path="/" element={<RoleHomeRedirect />} />
 
         {/* Základné stránky */}
         <Route path="/about" element={<AboutPage />} />
-        <Route path="/user" element={<Placeholder title="User" />} />
+        <Route path="/user" element={<StudentDashboardPage />} />
         <Route path="/viewer" element={<ViewerPage />} />
 
         {/* /education je „sekcia“; po otvorení presmerujeme na default podstránku */}

@@ -1,6 +1,7 @@
 import { NavLink } from "react-router-dom";
 import { useState } from "react";
 import clsx from "clsx";
+import { useAuth } from "./auth/AuthContext";
 
 type Props = {
   onClose: () => void;
@@ -8,6 +9,7 @@ type Props = {
 
 export default function Sidebar({ onClose }: Props) {
   const [openEdu, setOpenEdu] = useState(false);
+  const { role, user, logout, isLoading } = useAuth();
 
   const linkBase =
     "flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.10] transition text-sm";
@@ -37,7 +39,7 @@ export default function Sidebar({ onClose }: Props) {
 
         <NavLink to="/user" className={linkClass} onClick={onClose}>
           <span className="opacity-80"></span>
-          <span>User</span>
+          <span>Dashboard</span>
         </NavLink>
 
         <NavLink to="/viewer" className={linkClass} onClick={onClose}>
@@ -69,6 +71,23 @@ export default function Sidebar({ onClose }: Props) {
           </div>
         )}
       </nav>
+
+      <div className="border-t border-white/10 p-3">
+        <div className="mb-2 text-xs text-zinc-400">
+          {user?.fullName} · {role === "PROFESSOR" ? "Professor" : "Student"}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void logout();
+            onClose();
+          }}
+          disabled={isLoading}
+          className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-left text-sm hover:bg-white/[0.08] disabled:opacity-40"
+        >
+          Logout
+        </button>
+      </div>
     </aside>
   );
 }
