@@ -1,6 +1,8 @@
 export type MprReferenceEntry = {
   viewportId?: string;
   viewportOrientation?: "AXIAL" | "SAGITTAL" | "CORONAL" | "UNKNOWN";
+  mprOriginToleranceMm?: number;
+  mprNormalToleranceDeg?: number;
   mprPlanes?: {
     viewportId: string;
     origin: number[] | null;

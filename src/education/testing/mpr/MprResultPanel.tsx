@@ -12,6 +12,7 @@ export default function MprResultPanel({
   refForActive,
   resultCandidate,
   activeViewportId,
+  resultScreenshots,
   onExportPdf,
 }: {
   helpSectionClass: string;
@@ -20,6 +21,10 @@ export default function MprResultPanel({
   refForActive?: MprReferenceEntry;
   resultCandidate: MprCandidate | null;
   activeViewportId?: string;
+  resultScreenshots?: {
+    yourSolutionUrl?: string;
+    referenceSolutionUrl?: string;
+  };
   onExportPdf?: () => void;
 }) {
   const toPlaneMap = (planes?: Plane[]) => {
@@ -32,8 +37,14 @@ export default function MprResultPanel({
   const refMpr = toPlaneMap(refForActive?.mprPlanes as Plane[] | undefined);
   const candMpr = toPlaneMap(resultCandidate?.mprPlanes as Plane[] | undefined);
 
-  const mprOriginTolMm = activeTask.mprOriginToleranceMm;
-  const mprNormalTolDeg = activeTask.mprNormalToleranceDeg;
+  const mprOriginTolMm =
+    typeof refForActive?.mprOriginToleranceMm === "number"
+      ? refForActive.mprOriginToleranceMm
+      : activeTask.mprOriginToleranceMm;
+  const mprNormalTolDeg =
+    typeof refForActive?.mprNormalToleranceDeg === "number"
+      ? refForActive.mprNormalToleranceDeg
+      : activeTask.mprNormalToleranceDeg;
 
   return (
     <>
@@ -84,6 +95,41 @@ export default function MprResultPanel({
               </div>
             );
           })}
+        </div>
+
+        <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2">
+          <div className="text-sm font-semibold text-zinc-100">Vizualne porovnanie</div>
+          <div className="grid grid-cols-1 gap-2">
+            <div className="rounded-lg border border-white/10 bg-black/40 p-2">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-300">Your solution</div>
+              {resultScreenshots?.yourSolutionUrl ? (
+                <img
+                  src={resultScreenshots.yourSolutionUrl}
+                  alt="Your solution"
+                  className="h-auto w-full rounded-md border border-white/10"
+                />
+              ) : (
+                <div className="rounded-md border border-dashed border-white/10 p-3 text-xs text-zinc-500">
+                  Screenshot nebude dostupny, kym neodosles riesenie.
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-black/40 p-2">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-300">Reference solution</div>
+              {resultScreenshots?.referenceSolutionUrl ? (
+                <img
+                  src={resultScreenshots.referenceSolutionUrl}
+                  alt="Reference solution"
+                  className="h-auto w-full rounded-md border border-white/10"
+                />
+              ) : (
+                <div className="rounded-md border border-dashed border-white/10 p-3 text-xs text-zinc-500">
+                  Referencny screenshot nie je dostupny.
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         {onExportPdf ? (

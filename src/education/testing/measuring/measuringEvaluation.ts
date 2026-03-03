@@ -15,6 +15,12 @@ export function evaluateMeasuringCandidate(params: {
   authorMode: boolean;
 }): { passed: boolean; message: string; checks: MeasuringChecks } {
   const { candidate, task, reference: ref, authorMode } = params;
+  const valueTolerance =
+    typeof ref?.acceptedTolerance === "number" ? ref.acceptedTolerance : task.tolerance;
+  const locationToleranceMm =
+    typeof ref?.acceptedLocationToleranceMm === "number"
+      ? ref.acceptedLocationToleranceMm
+      : task.locationToleranceMm;
 
   if (candidate.toolKey !== task.toolKey) {
     return {
@@ -48,23 +54,23 @@ export function evaluateMeasuringCandidate(params: {
 
   if (passed && ref) {
     const diff = Math.abs(candidate.value - ref.value);
-    const ok = diff <= task.tolerance;
+    const ok = diff <= valueTolerance;
     checks.value = {
       measured: candidate.value,
       reference: ref.value,
       diff,
-      tolerance: task.tolerance,
+      tolerance: valueTolerance,
       ok,
     };
 
     if (!ok) {
       passed = false;
-      msg = `Mimo tolerancie. Rozdiel ${diff.toFixed(2)} ${task.unit}, tolerancia ${task.tolerance} ${task.unit}.`;
+      msg = `Mimo tolerancie. Rozdiel ${diff.toFixed(2)} ${task.unit}, tolerancia ${valueTolerance} ${task.unit}.`;
     }
 
-    if (passed && task.locationToleranceMm && ref.pointsWorld && candidate.pointsWorld) {
-      const locOk = pointsMatchWithinTolerance(candidate.pointsWorld, ref.pointsWorld, task.locationToleranceMm);
-      checks.location = { toleranceMm: task.locationToleranceMm, ok: locOk };
+    if (passed && locationToleranceMm && ref.pointsWorld && candidate.pointsWorld) {
+      const locOk = pointsMatchWithinTolerance(candidate.pointsWorld, ref.pointsWorld, locationToleranceMm);
+      checks.location = { toleranceMm: locationToleranceMm, ok: locOk };
       if (!locOk) {
         passed = false;
         msg = "Meranie je pravdepodobne na inom mieste. Skús kliknúť bližšie k cieľu.";

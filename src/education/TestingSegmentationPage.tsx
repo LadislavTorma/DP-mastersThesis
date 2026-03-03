@@ -94,6 +94,8 @@ export default function TestingSegmentationPage() {
   const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
   const [isPickingFiles, setIsPickingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [acceptedVolumeTolerancePct, setAcceptedVolumeTolerancePct] = useState<number>(activeTask.volumeTolerancePct);
+  const [acceptedCentroidToleranceMm, setAcceptedCentroidToleranceMm] = useState<number>(activeTask.centroidToleranceMm);
 
   const [viewerResetSignal, setViewerResetSignal] = useState(0);
 
@@ -111,6 +113,14 @@ export default function TestingSegmentationPage() {
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
+  const effectiveVolumeTolerancePct =
+    typeof refForActive?.acceptedVolumeTolerancePct === "number"
+      ? refForActive.acceptedVolumeTolerancePct
+      : activeTask.volumeTolerancePct;
+  const effectiveCentroidToleranceMm =
+    typeof refForActive?.acceptedCentroidToleranceMm === "number"
+      ? refForActive.acceptedCentroidToleranceMm
+      : activeTask.centroidToleranceMm;
 
   const openResultRef = useRef<() => void>(() => {});
 
@@ -397,6 +407,11 @@ export default function TestingSegmentationPage() {
   useEffect(() => {
     setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
   }, []);
+
+  useEffect(() => {
+    setAcceptedVolumeTolerancePct(effectiveVolumeTolerancePct);
+    setAcceptedCentroidToleranceMm(effectiveCentroidToleranceMm);
+  }, [effectiveCentroidToleranceMm, effectiveVolumeTolerancePct, stepKey]);
 
   useEffect(() => {
     dataset.reset();
@@ -936,7 +951,12 @@ export default function TestingSegmentationPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     className={testingBtnClassName}
-                    onClick={saveRef}
+                    onClick={() =>
+                      saveRef({
+                        acceptedVolumeTolerancePct,
+                        acceptedCentroidToleranceMm,
+                      })
+                    }
                     disabled={isLoading}
                   >
                     Ulozit referenciu
@@ -993,6 +1013,38 @@ export default function TestingSegmentationPage() {
           }
           extraSections={
             <>
+              {author ? (
+                <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
+                  <div className="text-xs font-semibold text-zinc-300">Akceptovaná odchýlka</div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="grid gap-1 text-xs text-zinc-300">
+                      Objem (%)
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        className={field}
+                        value={acceptedVolumeTolerancePct}
+                        onChange={(e) => setAcceptedVolumeTolerancePct(Math.max(0, Number(e.target.value) || 0))}
+                        disabled={isLoading}
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs text-zinc-300">
+                      Centroid (mm)
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        className={field}
+                        value={acceptedCentroidToleranceMm}
+                        onChange={(e) => setAcceptedCentroidToleranceMm(Math.max(0, Number(e.target.value) || 0))}
+                        disabled={isLoading}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
                 <div className="text-xs font-semibold text-zinc-300">Referencia</div>
                 {refForActive ? (
@@ -1001,6 +1053,9 @@ export default function TestingSegmentationPage() {
                     {refForActive.centroidMm ? (
                       <span className="ml-2 text-zinc-400">Centroid OK</span>
                     ) : null}
+                    <div className="mt-1 text-[11px] text-zinc-400">
+                      Tol: objem ±{effectiveVolumeTolerancePct}%, centroid ±{effectiveCentroidToleranceMm} mm
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">

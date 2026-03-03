@@ -1,6 +1,8 @@
 export type SegmentationReferenceEntry = {
   voxelCount: number;
   centroidMm: [number, number, number] | null;
+  acceptedVolumeTolerancePct?: number;
+  acceptedCentroidToleranceMm?: number;
 };
 
 type ReferenceMap = Record<string, Record<string, SegmentationReferenceEntry>>;

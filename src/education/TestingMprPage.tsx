@@ -3,7 +3,6 @@ import { getRenderingEngine } from "@cornerstonejs/core";
 import * as csTools from "@cornerstonejs/tools";
 import { jsPDF } from "jspdf";
 
-import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { activateTool } from "../viewer/DCMviewer/ToolService";
 import {
   buildSeriesIndex,
@@ -24,7 +23,7 @@ import { MPR_TEST, MPR_TEST_CONFIG } from "./testing/mpr/mprConfig";
 import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measuring/MeasuringToolset";
 import MprHintPanel from "./testing/mpr/MprHintPanel";
 import MprResultPanel from "./testing/mpr/MprResultPanel";
-import { formatPoint, normalDiffDeg, originDiffMm, readMprPlanes } from "./testing/measuring/mpr";
+import { applyMprPlanes, formatPoint, normalDiffDeg, originDiffMm, readMprPlanes } from "./testing/measuring/mpr";
 import { useMprSession, type StepResult } from "./testing/mpr/useMprSession";
 import { useAuth } from "../auth/AuthContext";
 import { useAttemptReporter } from "./testing/useAttemptReporter";
@@ -69,24 +68,37 @@ export default function TestingMprPage() {
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(null);
 
-  const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
-  const [isPickingFiles, setIsPickingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [acceptedMprOriginToleranceMm, setAcceptedMprOriginToleranceMm] = useState<number>(activeTask.mprOriginToleranceMm);
+  const [acceptedMprNormalToleranceDeg, setAcceptedMprNormalToleranceDeg] = useState<number>(activeTask.mprNormalToleranceDeg);
 
   const [viewerResetSignal, setViewerResetSignal] = useState(0);
   const [taskStarted, setTaskStarted] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
   const [activeViewportId, setActiveViewportId] = useState<string | undefined>(undefined);
+  const [resultScreenshots, setResultScreenshots] = useState<{
+    yourSolutionUrl?: string;
+    referenceSolutionUrl?: string;
+  } | null>(null);
 
   const pendingAutoLoadStepRef = useRef<number | null>(null);
   const { role } = useAuth();
   const author = useMemo(() => role === "PROFESSOR", [role]);
 
-  const isLoading = dataset.status === "loading" || isPickingFiles;
+  const isLoading = dataset.status === "loading";
 
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
+  const effectiveMprOriginToleranceMm =
+    typeof refForActive?.mprOriginToleranceMm === "number"
+      ? refForActive.mprOriginToleranceMm
+      : activeTask.mprOriginToleranceMm;
+  const effectiveMprNormalToleranceDeg =
+    typeof refForActive?.mprNormalToleranceDeg === "number"
+      ? refForActive.mprNormalToleranceDeg
+      : activeTask.mprNormalToleranceDeg;
 
   const openResultRef = useRef<() => void>(() => {});
   const getMprPlanes = useCallback(() => {
@@ -218,6 +230,32 @@ export default function TestingMprPage() {
     };
   };
 
+  const buildResultScreenshots = async () => {
+    const your = await buildMprComposite();
+
+    let reference: { dataUrl: string; width: number; height: number } | null = null;
+    const currentPlanes = getMprPlanes();
+
+    if (renderingEngineId && refForActive?.mprPlanes?.length) {
+      const switched = applyMprPlanes(renderingEngineId, refForActive.mprPlanes as any);
+      if (switched) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 120));
+        reference = await buildMprComposite();
+
+        if (currentPlanes?.length) {
+          applyMprPlanes(renderingEngineId, currentPlanes as any);
+          await new Promise<void>((resolve) => setTimeout(resolve, 80));
+        }
+      }
+    }
+
+    if (!your && !reference) return null;
+    return {
+      yourSolutionUrl: your?.dataUrl,
+      referenceSolutionUrl: reference?.dataUrl,
+    };
+  };
+
   const exportResultsPdf = async () => {
     const ref = refForActive;
     const cand = submittedCandidate;
@@ -277,42 +315,58 @@ export default function TestingMprPage() {
       );
     }
 
-    const composite = await buildMprComposite();
-    if (composite) {
+    const screenshots =
+      resultScreenshots?.yourSolutionUrl || resultScreenshots?.referenceSolutionUrl
+        ? resultScreenshots
+        : await buildResultScreenshots();
+
+    if (screenshots?.yourSolutionUrl || screenshots?.referenceSolutionUrl) {
       const pageWidth = doc.internal.pageSize.getWidth();
       const maxWidth = pageWidth - left * 2;
-      const img = new Image();
+      const drawLabeledImage = async (title: string, dataUrl?: string) => {
+        if (!dataUrl) return;
+        const img = new Image();
 
-      img.onload = () => {
+        await new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          img.src = dataUrl;
+        });
+
+        if (!img.width || !img.height) return;
+
         const ratio = img.width / img.height || 1;
         const imgWidth = Math.min(maxWidth, img.width);
         const imgHeight = imgWidth / ratio;
-        ensureSpace(imgHeight + 10);
-        doc.addImage(composite.dataUrl, "PNG", left, y, imgWidth, imgHeight);
-        y += imgHeight + 8;
 
-        ensureSpace(30);
-        doc.setFontSize(10);
-        doc.text("Legenda MPR liniek:", left, y);
-        y += 12;
-        doc.setFillColor(191, 33, 47);
-        doc.rect(left, y - 8, 10, 10, "F");
-        doc.text("Axial", left + 16, y);
-        doc.setFillColor(0, 111, 60);
-        doc.rect(left + 70, y - 8, 10, 10, "F");
-        doc.text("Sagittal", left + 86, y);
-        doc.setFillColor(38, 75, 150);
-        doc.rect(left + 160, y - 8, 10, 10, "F");
-        doc.text("Coronal", left + 176, y);
-
-        doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
+        ensureSpace(imgHeight + 30);
+        doc.setFontSize(11);
+        doc.text(title, left, y);
+        y += 8;
+        doc.setDrawColor(90, 90, 90);
+        doc.rect(left - 1, y - 1, imgWidth + 2, imgHeight + 2);
+        doc.addImage(dataUrl, "PNG", left, y, imgWidth, imgHeight);
+        y += imgHeight + 16;
       };
 
-      img.onerror = () => {
-        doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-      };
+      await drawLabeledImage("Your solution", screenshots?.yourSolutionUrl);
+      await drawLabeledImage("Reference solution", screenshots?.referenceSolutionUrl);
 
-      img.src = composite.dataUrl;
+      ensureSpace(30);
+      doc.setFontSize(10);
+      doc.text("Legenda MPR liniek:", left, y);
+      y += 12;
+      doc.setFillColor(191, 33, 47);
+      doc.rect(left, y - 8, 10, 10, "F");
+      doc.text("Axial", left + 16, y);
+      doc.setFillColor(0, 111, 60);
+      doc.rect(left + 70, y - 8, 10, 10, "F");
+      doc.text("Sagittal", left + 86, y);
+      doc.setFillColor(38, 75, 150);
+      doc.rect(left + 160, y - 8, 10, 10, "F");
+      doc.text("Coronal", left + 176, y);
+
+      doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
       return;
     }
 
@@ -357,13 +411,18 @@ export default function TestingMprPage() {
   }, []);
 
   useEffect(() => {
+    setAcceptedMprOriginToleranceMm(effectiveMprOriginToleranceMm);
+    setAcceptedMprNormalToleranceDeg(effectiveMprNormalToleranceDeg);
+  }, [effectiveMprNormalToleranceDeg, effectiveMprOriginToleranceMm, stepKey]);
+
+  useEffect(() => {
     dataset.reset();
     setError(null);
-    setPickedFilesCount(0);
     setImageIds([]);
     setSeriesList([]);
     setSelectedSeries(null);
     setTaskStarted(false);
+    setResultScreenshots(null);
     setCandidate(null);
     setSubmittedCandidate(null);
 
@@ -410,43 +469,6 @@ export default function TestingMprPage() {
     setStepIndex(idx);
   };
 
-  const goPrev = () => requestStep(stepIndex - 1);
-  const goNext = () => requestStep(stepIndex + 1);
-
-  const onPickFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-
-    setPickedFilesCount(files.length);
-    setError(null);
-    setIsPickingFiles(true);
-
-    try {
-      const all: string[] = [];
-      for (const f of files) {
-        const ids = await handleFileUpload(f);
-        all.push(...ids);
-      }
-
-      const index = buildSeriesIndex(all);
-      setSeriesList(index);
-
-      const best = pickDefaultSeries(index);
-      setSelectedSeries(best);
-
-      if (best) setImageIds(sortSeriesImageIds(best));
-      else setImageIds(all);
-
-      setTaskStarted(false);
-      setCandidate(null);
-      setSubmittedCandidate(null);
-    } catch (e: any) {
-      setError(e?.message ?? "Chyba pri nahrati suborov.");
-    } finally {
-      setIsPickingFiles(false);
-    }
-  };
-
   const onSelectSeries = (seriesInstanceUid: string) => {
     const s = seriesList.find((x) => x.seriesInstanceUid === seriesInstanceUid) ?? null;
     setSelectedSeries(s);
@@ -490,6 +512,7 @@ export default function TestingMprPage() {
 
   const startTask = () => {
     setTaskStarted(true);
+    setResultScreenshots(null);
     setCandidate(null);
     setError(null);
     setResults((prev) => ({
@@ -499,6 +522,12 @@ export default function TestingMprPage() {
   };
 
   const helpSection = "rounded-xl border border-white/10 bg-black/20 p-3";
+
+  const handleSubmit = async () => {
+    submit();
+    const screenshots = await buildResultScreenshots();
+    setResultScreenshots(screenshots);
+  };
 
   const help = useTestingHelpModal({
     introSessionKey: "dp.testing.mpr.intro.v1",
@@ -544,6 +573,7 @@ export default function TestingMprPage() {
           refForActive={refForActive}
           resultCandidate={submittedCandidate}
           activeViewportId={activeViewportId}
+          resultScreenshots={resultScreenshots ?? undefined}
           onExportPdf={exportResultsPdf}
         />
       );
@@ -595,60 +625,56 @@ export default function TestingMprPage() {
           headerTitle="Education = MPR lines test"
           headerSubtitle={`Rezim: ${author ? "author" : "student"}.`}
           headerTag="MPR"
+          inlineActiveDetails={detailsOpen}
+          showStandaloneDetails={false}
           alert={alertNode}
           cases={caseItems}
           activeCaseIndex={stepIndex}
           isLoading={isLoading}
           onSelectCase={(idx) => {
             if (isLoading) return;
+            setDetailsOpen(true);
             requestStep(idx);
           }}
           onReloadActiveCase={() => {
             if (isLoading) return;
+            if (!detailsOpen) {
+              setDetailsOpen(true);
+              void loadCaseDataset();
+              return;
+            }
             void loadCaseDataset();
           }}
           activeTaskTitle={`${activeCase.title}. ${activeTask.title}`}
           activeTaskHint={activeTask.hint}
           taskActionButton={
             <button
-              className={testingBtnClassName}
+              className={testingBtnClassName + " w-full justify-start"}
               type="button"
               disabled={isLoading}
-              onClick={() => help.openHelp(stepResult.status === "submitted" ? "result" : "hint")}
+              onClick={() => help.openHelp("hint")}
             >
-              {stepResult.status === "submitted" ? "Result" : "Hint"}
+              Assignment
             </button>
           }
           actions={
             <>
-              <div className="grid grid-cols-2 gap-2">
-                <button className={testingBtnClassName} onClick={goPrev} disabled={stepIndex === 0 || isLoading}>
-                  Predosle
-                </button>
-                <button
-                  className={testingBtnClassName}
-                  onClick={goNext}
-                  disabled={stepIndex === MPR_TEST_CONFIG.cases.length - 1 || isLoading}
-                >
-                  Dalsie
-                </button>
-              </div>
-
               <button className={testingBtnClassName} onClick={startTask} disabled={!imageIds.length || isLoading}>
                 Start task
               </button>
 
-              <button
-                className={testingBtnClassName}
-                onClick={submit}
-                disabled={!taskStarted || isLoading || isSubmitting}
-              >
-                Submit
-              </button>
-
               {author ? (
                 <div className="grid grid-cols-2 gap-2">
-                  <button className={testingBtnClassName} onClick={saveRef} disabled={isLoading}>
+                  <button
+                    className={testingBtnClassName}
+                    onClick={() =>
+                      saveRef({
+                        mprOriginToleranceMm: acceptedMprOriginToleranceMm,
+                        mprNormalToleranceDeg: acceptedMprNormalToleranceDeg,
+                      })
+                    }
+                    disabled={isLoading}
+                  >
                     Ulozit referenciu
                   </button>
                   <button
@@ -698,12 +724,47 @@ export default function TestingMprPage() {
           }
           extraSections={
             <>
+              {author ? (
+                <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
+                  <div className="text-xs font-semibold text-zinc-300">Akceptovaná odchýlka</div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="grid gap-1 text-xs text-zinc-300">
+                      Origin (mm)
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        className={field}
+                        value={acceptedMprOriginToleranceMm}
+                        onChange={(e) => setAcceptedMprOriginToleranceMm(Math.max(0, Number(e.target.value) || 0))}
+                        disabled={isLoading}
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs text-zinc-300">
+                      Normal (°)
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        className={field}
+                        value={acceptedMprNormalToleranceDeg}
+                        onChange={(e) => setAcceptedMprNormalToleranceDeg(Math.max(0, Number(e.target.value) || 0))}
+                        disabled={isLoading}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
                 <div className="text-xs font-semibold text-zinc-300">Referencia</div>
                 {refForActive ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     MPR planes: {refForActive.mprPlanes?.length ?? 0}
                     {refForActive.viewportId ? <span className="ml-2 text-zinc-400">({refForActive.viewportId})</span> : null}
+                    <div className="mt-1 text-[11px] text-zinc-400">
+                      Tol: origin ±{effectiveMprOriginToleranceMm} mm, normal ±{effectiveMprNormalToleranceDeg}°
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">
@@ -738,28 +799,6 @@ export default function TestingMprPage() {
                 )}
               </div>
 
-              <div className="mt-3">
-                <div className="text-xs font-semibold text-zinc-300">Upload (fallback)</div>
-                <input
-                  id="dicom-upload-mpr"
-                  type="file"
-                  multiple
-                  accept=".dcm,.zip,application/dicom"
-                  onChange={onPickFiles}
-                  className="sr-only"
-                  disabled={isLoading}
-                />
-                <label
-                  htmlFor="dicom-upload-mpr"
-                  className={testingBtnClassName + " mt-2 cursor-pointer select-none"}
-                >
-                  Nahrat vlastne DICOM
-                </label>
-                <div className="mt-2 text-xs text-zinc-400">
-                  {pickedFilesCount ? `Vybrate subory: ${pickedFilesCount}` : "Vyber .dcm alebo .zip."}
-                </div>
-              </div>
-
               {seriesList.length > 1 ? (
                 <div className="mt-3">
                   <div className="text-xs font-semibold text-zinc-300">Series</div>
@@ -778,6 +817,17 @@ export default function TestingMprPage() {
                 </div>
               ) : null}
             </>
+          }
+          footerActions={
+            <button
+              className={testingBtnClassName}
+              onClick={() => {
+                void handleSubmit();
+              }}
+              disabled={!taskStarted || isLoading || isSubmitting}
+            >
+              Submit
+            </button>
           }
         />
 

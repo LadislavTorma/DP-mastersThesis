@@ -56,6 +56,90 @@ export function readMprPlanes(
   return planes.length ? planes : undefined;
 }
 
+export function applyMprPlanes(
+  renderingEngineId: string | undefined,
+  planes: MprPlane[] | undefined
+): boolean {
+  if (!renderingEngineId || !planes?.length) return false;
+  const re = getRenderingEngine(renderingEngineId);
+  if (!re) return false;
+
+  const updatedViewportIds: string[] = [];
+
+  for (const p of planes) {
+    if (!p?.viewportId || !p.origin || !p.normal) continue;
+
+    const viewport = re.getViewport(String(p.viewportId)) as any;
+    if (!viewport?.getCamera || !viewport?.setCamera) continue;
+
+    const camera = viewport.getCamera?.();
+    const focalPoint = toVec(p.origin);
+    const normalRaw = toVec(p.normal);
+    if (!focalPoint || !normalRaw) continue;
+
+    const normal = normalize(normalRaw);
+    const position = toVec(camera?.position);
+    const cameraFocal = toVec(camera?.focalPoint);
+
+    const distance =
+      position && cameraFocal
+        ? Math.max(
+            1,
+            Math.sqrt(
+              Math.pow(position[0] - cameraFocal[0], 2) +
+                Math.pow(position[1] - cameraFocal[1], 2) +
+                Math.pow(position[2] - cameraFocal[2], 2)
+            )
+          )
+        : 500;
+
+    const nextPositionA: [number, number, number] = [
+      focalPoint[0] - normal[0] * distance,
+      focalPoint[1] - normal[1] * distance,
+      focalPoint[2] - normal[2] * distance,
+    ];
+
+    const nextPositionB: [number, number, number] = [
+      focalPoint[0] + normal[0] * distance,
+      focalPoint[1] + normal[1] * distance,
+      focalPoint[2] + normal[2] * distance,
+    ];
+
+    const distanceTo = (a: number[], b: number[]) =>
+      Math.sqrt(
+        Math.pow(a[0] - b[0], 2) +
+          Math.pow(a[1] - b[1], 2) +
+          Math.pow(a[2] - b[2], 2)
+      );
+
+    const nextPosition: [number, number, number] =
+      position &&
+      distanceTo(position, nextPositionA) > distanceTo(position, nextPositionB)
+        ? nextPositionB
+        : nextPositionA;
+
+    viewport.setCamera({
+      focalPoint,
+      viewPlaneNormal: normal,
+      position: nextPosition,
+      viewUp: camera?.viewUp,
+    });
+    viewport.render?.();
+    updatedViewportIds.push(String(p.viewportId));
+  }
+
+  if (updatedViewportIds.length) {
+    try {
+      re.renderViewports(updatedViewportIds);
+    } catch {
+      // ignore
+    }
+    return true;
+  }
+
+  return false;
+}
+
 export function formatPoint(pt?: number[] | null): string {
   if (!pt || pt.length < 3) return "n/a";
   return `[${pt[0].toFixed(2)}, ${pt[1].toFixed(2)}, ${pt[2].toFixed(2)}]`;

@@ -74,6 +74,8 @@ export default function TestingMeasuringPage() {
   const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
   const [isPickingFiles, setIsPickingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [acceptedTolerance, setAcceptedTolerance] = useState<number>(activeTask.tolerance);
+  const [acceptedLocationToleranceMm, setAcceptedLocationToleranceMm] = useState<number>(activeTask.locationToleranceMm ?? 0);
 
   const [viewerResetSignal, setViewerResetSignal] = useState(0);
 
@@ -90,6 +92,14 @@ export default function TestingMeasuringPage() {
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
 
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
+  const effectiveTolerance =
+    typeof refForActive?.acceptedTolerance === "number"
+      ? refForActive.acceptedTolerance
+      : activeTask.tolerance;
+  const effectiveLocationToleranceMm =
+    typeof refForActive?.acceptedLocationToleranceMm === "number"
+      ? refForActive.acceptedLocationToleranceMm
+      : activeTask.locationToleranceMm;
 
   const openResultRef = useRef<() => void>(() => {});
   const getMprPlanes = useCallback(() => {
@@ -307,6 +317,11 @@ export default function TestingMeasuringPage() {
   useEffect(() => {
     setRefs(loadReferences(MEASURING_TEST));
   }, []);
+
+  useEffect(() => {
+    setAcceptedTolerance(effectiveTolerance);
+    setAcceptedLocationToleranceMm(effectiveLocationToleranceMm ?? 0);
+  }, [effectiveLocationToleranceMm, effectiveTolerance, stepKey]);
 
   useEffect(() => {
     dataset.reset();
@@ -704,7 +719,18 @@ export default function TestingMeasuringPage() {
 
               {author ? (
                 <div className="grid grid-cols-2 gap-2">
-                  <button className={testingBtnClassName} onClick={saveRef} disabled={!candidate || isLoading}>
+                  <button
+                    className={testingBtnClassName}
+                    onClick={() =>
+                      saveRef({
+                        acceptedTolerance,
+                        acceptedLocationToleranceMm: activeTask.locationToleranceMm
+                          ? acceptedLocationToleranceMm
+                          : undefined,
+                      })
+                    }
+                    disabled={!candidate || isLoading}
+                  >
                     Uložiť referenciu
                   </button>
                   <button
@@ -754,6 +780,40 @@ export default function TestingMeasuringPage() {
           }
           extraSections={
             <>
+              {author ? (
+                <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
+                  <div className="text-xs font-semibold text-zinc-300">Akceptovaná odchýlka</div>
+                  <div className="mt-2 grid gap-2">
+                    <label className="grid gap-1 text-xs text-zinc-300">
+                      Hodnota ({activeTask.unit})
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        className={field}
+                        value={acceptedTolerance}
+                        onChange={(e) => setAcceptedTolerance(Math.max(0, Number(e.target.value) || 0))}
+                        disabled={isLoading}
+                      />
+                    </label>
+                    {activeTask.locationToleranceMm ? (
+                      <label className="grid gap-1 text-xs text-zinc-300">
+                        Poloha (mm)
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          className={field}
+                          value={acceptedLocationToleranceMm}
+                          onChange={(e) => setAcceptedLocationToleranceMm(Math.max(0, Number(e.target.value) || 0))}
+                          disabled={isLoading}
+                        />
+                      </label>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
               <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
                 <div className="text-xs font-semibold text-zinc-300">Referencia</div>
                 {refForActive ? (
@@ -766,6 +826,10 @@ export default function TestingMeasuringPage() {
                         : ""}
                       {refForActive.viewportId ? `, ${refForActive.viewportId}` : ""})
                     </span>
+                    <div className="mt-1 text-[11px] text-zinc-400">
+                      Tol: ±{effectiveTolerance} {activeTask.unit}
+                      {effectiveLocationToleranceMm ? `, poloha ±${effectiveLocationToleranceMm} mm` : ""}
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">

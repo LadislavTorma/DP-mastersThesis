@@ -51,7 +51,10 @@ export function useMeasuringSession(params: {
   const [submittedCandidate, setSubmittedCandidate] = useState<MeasurementCandidate | null>(null);
   const [hasAnnotations, setHasAnnotations] = useState(false);
 
-  const saveRef = () => {
+  const saveRef = (acceptedDeviation?: {
+    acceptedTolerance?: number;
+    acceptedLocationToleranceMm?: number;
+  }) => {
     if (!candidate) {
       onError("Najprv sprav meranie, potom Uložiť referenciu.");
       return;
@@ -63,6 +66,14 @@ export function useMeasuringSession(params: {
       toolKey: candidate.toolKey,
       value: candidate.value,
       unit: candidate.unit,
+      acceptedTolerance:
+        typeof acceptedDeviation?.acceptedTolerance === "number"
+          ? acceptedDeviation.acceptedTolerance
+          : activeTask.tolerance,
+      acceptedLocationToleranceMm:
+        typeof acceptedDeviation?.acceptedLocationToleranceMm === "number"
+          ? acceptedDeviation.acceptedLocationToleranceMm
+          : activeTask.locationToleranceMm,
       pointsWorld: candidate.pointsWorld,
       viewportOrientation: candidate.viewportOrientation,
       viewportId: candidate.viewportId,

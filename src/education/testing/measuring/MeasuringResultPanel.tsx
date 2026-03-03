@@ -24,6 +24,15 @@ export default function MeasuringResultPanel({
   resultCandidate: ResultCandidate | null;
   onExportPdf?: () => void;
 }) {
+  const valueTolerance =
+    typeof refForActive?.acceptedTolerance === "number"
+      ? refForActive.acceptedTolerance
+      : activeTask.tolerance;
+  const locationToleranceMm =
+    typeof refForActive?.acceptedLocationToleranceMm === "number"
+      ? refForActive.acceptedLocationToleranceMm
+      : activeTask.locationToleranceMm;
+
   const measuredValue = resultCandidate ? resultCandidate.value : undefined;
   const referenceValue = refForActive ? refForActive.value : undefined;
   const valueDiff =
@@ -33,21 +42,21 @@ export default function MeasuringResultPanel({
 
   const valueOk =
     typeof measuredValue === "number" && typeof referenceValue === "number"
-      ? Math.abs(measuredValue - referenceValue) <= activeTask.tolerance
+      ? Math.abs(measuredValue - referenceValue) <= valueTolerance
       : null;
 
   const hasLocationCheck = !!(
-    activeTask.locationToleranceMm &&
+    locationToleranceMm &&
     refForActive?.pointsWorld &&
     resultCandidate?.pointsWorld
   );
   const locationOk =
     hasLocationCheck &&
     !!(
-      activeTask.locationToleranceMm &&
+      locationToleranceMm &&
       refForActive?.pointsWorld &&
       resultCandidate?.pointsWorld &&
-      pointsMatchWithinTolerance(resultCandidate.pointsWorld, refForActive.pointsWorld, activeTask.locationToleranceMm)
+      pointsMatchWithinTolerance(resultCandidate.pointsWorld, refForActive.pointsWorld, locationToleranceMm)
     );
 
   const toPlaneMap = (planes?: { viewportId: string; origin: number[] | null; normal: number[] | null }[]) => {
@@ -95,7 +104,7 @@ export default function MeasuringResultPanel({
           <div className={valueOk === null ? "text-zinc-300" : valueOk ? "text-emerald-200" : "text-red-200"}>
             <span className="text-zinc-400">Rozdiel:</span>{" "}
             {typeof valueDiff === "number" ? `${valueDiff.toFixed(2)} ${activeTask.unit}` : "n/a"}
-            <span className="text-zinc-500"> (tol {activeTask.tolerance} {activeTask.unit})</span>
+            <span className="text-zinc-500"> (tol {valueTolerance} {activeTask.unit})</span>
           </div>
         </div>
 
@@ -112,7 +121,7 @@ export default function MeasuringResultPanel({
           {hasLocationCheck ? (
             <div className={locationOk ? "text-emerald-200" : "text-red-200"}>
               <span className="text-zinc-400">Body diff:</span> {locationOk ? "OK" : "FAIL"}
-              <span className="text-zinc-500"> (tol ±{activeTask.locationToleranceMm} mm)</span>
+              <span className="text-zinc-500"> (tol ±{locationToleranceMm} mm)</span>
             </div>
           ) : null}
         </div>

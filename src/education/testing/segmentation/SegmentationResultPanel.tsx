@@ -30,6 +30,15 @@ export default function SegmentationResultPanel({
   resultCandidate: SegmentationCandidate | null;
   onExportPdf?: () => void;
 }) {
+  const volumeTolerancePct =
+    typeof refForActive?.acceptedVolumeTolerancePct === "number"
+      ? refForActive.acceptedVolumeTolerancePct
+      : activeTask.volumeTolerancePct;
+  const centroidToleranceMm =
+    typeof refForActive?.acceptedCentroidToleranceMm === "number"
+      ? refForActive.acceptedCentroidToleranceMm
+      : activeTask.centroidToleranceMm;
+
   const refCount = refForActive?.voxelCount;
   const candCount = resultCandidate?.voxelCount;
 
@@ -38,10 +47,10 @@ export default function SegmentationResultPanel({
       ? (Math.abs(refCount - candCount) / refCount) * 100
       : null;
 
-  const volumeOk = diffPct !== null ? diffPct <= activeTask.volumeTolerancePct : null;
+  const volumeOk = diffPct !== null ? diffPct <= volumeTolerancePct : null;
 
   const centroidDiff = distanceMm(refForActive?.centroidMm, resultCandidate?.centroidMm);
-  const centroidOk = centroidDiff !== null ? centroidDiff <= activeTask.centroidToleranceMm : null;
+  const centroidOk = centroidDiff !== null ? centroidDiff <= centroidToleranceMm : null;
 
   return (
     <>
@@ -70,7 +79,7 @@ export default function SegmentationResultPanel({
           </div>
           <div className={volumeOk === null ? "text-zinc-300" : volumeOk ? "text-emerald-200" : "text-red-200"}>
             <span className="text-zinc-400">Rozdiel:</span> {diffPct !== null ? `${diffPct.toFixed(1)}%` : "n/a"}
-            <span className="text-zinc-500"> (tol {activeTask.volumeTolerancePct}%)</span>
+            <span className="text-zinc-500"> (tol {volumeTolerancePct}%)</span>
           </div>
         </div>
 
@@ -84,7 +93,7 @@ export default function SegmentationResultPanel({
           </div>
           <div className={centroidOk === null ? "text-zinc-300" : centroidOk ? "text-emerald-200" : "text-red-200"}>
             <span className="text-zinc-400">Diff:</span> {centroidDiff !== null ? `${centroidDiff.toFixed(1)} mm` : "n/a"}
-            <span className="text-zinc-500"> (tol {activeTask.centroidToleranceMm} mm)</span>
+            <span className="text-zinc-500"> (tol {centroidToleranceMm} mm)</span>
           </div>
         </div>
 

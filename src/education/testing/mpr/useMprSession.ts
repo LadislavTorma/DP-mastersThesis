@@ -86,7 +86,10 @@ export function useMprSession(params: {
     };
   };
 
-  const saveRef = () => {
+  const saveRef = (acceptedDeviation?: {
+    mprOriginToleranceMm?: number;
+    mprNormalToleranceDeg?: number;
+  }) => {
     const captured = captureCandidate();
     if (!captured) {
       onError("Najprv nastav MPR roviny, potom Uložiť referenciu.");
@@ -96,6 +99,14 @@ export function useMprSession(params: {
     saveMprReference(test.testId, activeCaseId, activeTaskId, {
       viewportId: captured.viewportId,
       viewportOrientation: captured.viewportOrientation,
+      mprOriginToleranceMm:
+        typeof acceptedDeviation?.mprOriginToleranceMm === "number"
+          ? acceptedDeviation.mprOriginToleranceMm
+          : activeTask.mprOriginToleranceMm,
+      mprNormalToleranceDeg:
+        typeof acceptedDeviation?.mprNormalToleranceDeg === "number"
+          ? acceptedDeviation.mprNormalToleranceDeg
+          : activeTask.mprNormalToleranceDeg,
       mprPlanes: captured.mprPlanes,
     });
     setRefs(loadMprReferences(test.testId));
@@ -135,6 +146,15 @@ export function useMprSession(params: {
     let message = "OK";
 
     if (ref?.mprPlanes && captured.mprPlanes) {
+      const mprOriginTolMm =
+        typeof ref.mprOriginToleranceMm === "number"
+          ? ref.mprOriginToleranceMm
+          : activeTask.mprOriginToleranceMm;
+      const mprNormalTolDeg =
+        typeof ref.mprNormalToleranceDeg === "number"
+          ? ref.mprNormalToleranceDeg
+          : activeTask.mprNormalToleranceDeg;
+
       const refMap = toPlaneMap(ref.mprPlanes as MprPlane[]);
       const candMap = toPlaneMap(captured.mprPlanes as MprPlane[]);
 
@@ -149,13 +169,13 @@ export function useMprSession(params: {
         const originDiff = originDiffMm(r.origin, c.origin);
         const normalDiff = normalDiffDeg(r.normal, c.normal);
 
-        if (originDiff !== null && originDiff > activeTask.mprOriginToleranceMm) {
+        if (originDiff !== null && originDiff > mprOriginTolMm) {
           passed = false;
           message = "MPR origin mimo tolerancie.";
           break;
         }
 
-        if (normalDiff !== null && normalDiff > activeTask.mprNormalToleranceDeg) {
+        if (normalDiff !== null && normalDiff > mprNormalTolDeg) {
           passed = false;
           message = "MPR normal mimo tolerancie.";
           break;

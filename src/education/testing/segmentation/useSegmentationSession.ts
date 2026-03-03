@@ -71,7 +71,10 @@ export function useSegmentationSession(params: {
     };
   };
 
-  const saveRef = () => {
+  const saveRef = (acceptedDeviation?: {
+    acceptedVolumeTolerancePct?: number;
+    acceptedCentroidToleranceMm?: number;
+  }) => {
     const captured = candidate ?? captureCandidate();
     if (!captured || captured.voxelCount === 0) {
       onError("Najprv sprav segmentaciu, potom Ulozit referenciu.");
@@ -81,6 +84,14 @@ export function useSegmentationSession(params: {
     saveSegmentationReference(test.testId, activeCaseId, activeTaskId, {
       voxelCount: captured.voxelCount,
       centroidMm: captured.centroidMm ?? null,
+      acceptedVolumeTolerancePct:
+        typeof acceptedDeviation?.acceptedVolumeTolerancePct === "number"
+          ? acceptedDeviation.acceptedVolumeTolerancePct
+          : activeTask.volumeTolerancePct,
+      acceptedCentroidToleranceMm:
+        typeof acceptedDeviation?.acceptedCentroidToleranceMm === "number"
+          ? acceptedDeviation.acceptedCentroidToleranceMm
+          : activeTask.centroidToleranceMm,
     });
     setRefs(loadSegmentationReferences(test.testId));
     setCandidate(captured);
@@ -122,16 +133,25 @@ export function useSegmentationSession(params: {
     let centroidDiffMm: number | null = null;
 
     if (ref) {
+      const volumeTolerancePct =
+        typeof ref.acceptedVolumeTolerancePct === "number"
+          ? ref.acceptedVolumeTolerancePct
+          : activeTask.volumeTolerancePct;
+      const centroidToleranceMm =
+        typeof ref.acceptedCentroidToleranceMm === "number"
+          ? ref.acceptedCentroidToleranceMm
+          : activeTask.centroidToleranceMm;
+
       if (ref.voxelCount > 0) {
         volumeDiffPct = (Math.abs(ref.voxelCount - captured.voxelCount) / ref.voxelCount) * 100;
-        if (volumeDiffPct > activeTask.volumeTolerancePct) {
+        if (volumeDiffPct > volumeTolerancePct) {
           passed = false;
           message = "Objem segmentacie mimo tolerancie.";
         }
       }
 
       centroidDiffMm = distanceMm(ref.centroidMm, captured.centroidMm);
-      if (centroidDiffMm !== null && centroidDiffMm > activeTask.centroidToleranceMm) {
+      if (centroidDiffMm !== null && centroidDiffMm > centroidToleranceMm) {
         passed = false;
         message = "Centroid segmentacie mimo tolerancie.";
       }

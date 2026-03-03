@@ -15,6 +15,8 @@ export type ReferenceEntry = {
   toolKey: string;
   value: number;
   unit: string;
+  acceptedTolerance?: number;
+  acceptedLocationToleranceMm?: number;
   pointsWorld?: number[][];
   viewportOrientation?: "AXIAL" | "SAGITTAL" | "CORONAL" | "UNKNOWN";
   viewportId?: string;
