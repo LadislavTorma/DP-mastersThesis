@@ -3,10 +3,19 @@ export type MprReferenceEntry = {
   viewportOrientation?: "AXIAL" | "SAGITTAL" | "CORONAL" | "UNKNOWN";
   mprOriginToleranceMm?: number;
   mprNormalToleranceDeg?: number;
+  referenceCompositeDataUrl?: string;
   mprPlanes?: {
     viewportId: string;
     origin: number[] | null;
     normal: number[] | null;
+  }[];
+  viewportCameras?: {
+    viewportId: string;
+    focalPoint: number[] | null;
+    position: number[] | null;
+    viewPlaneNormal: number[] | null;
+    viewUp: number[] | null;
+    parallelScale?: number | null;
   }[];
 };
 

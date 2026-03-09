@@ -22,6 +22,14 @@ export type MprCandidate = {
     origin: number[] | null;
     normal: number[] | null;
   }[];
+  viewportCameras?: {
+    viewportId: string;
+    focalPoint: number[] | null;
+    position: number[] | null;
+    viewPlaneNormal: number[] | null;
+    viewUp: number[] | null;
+    parallelScale?: number | null;
+  }[];
 };
 
 type MprPlane = { viewportId: string; origin: number[] | null; normal: number[] | null };
@@ -55,6 +63,7 @@ export function useMprSession(params: {
   onError: (msg: string | null) => void;
   onOpenResult: () => void;
   getMprPlanes: () => MprPlane[] | undefined;
+  getViewportCameras: () => MprCandidate["viewportCameras"] | undefined;
   getActiveViewportId: () => string | undefined;
 }) {
   const {
@@ -69,6 +78,7 @@ export function useMprSession(params: {
     onError,
     onOpenResult,
     getMprPlanes,
+    getViewportCameras,
     getActiveViewportId,
   } = params;
 
@@ -83,12 +93,14 @@ export function useMprSession(params: {
       viewportId,
       viewportOrientation: normalizeOrientationFromViewportId(viewportId),
       mprPlanes,
+      viewportCameras: getViewportCameras(),
     };
   };
 
   const saveRef = (acceptedDeviation?: {
     mprOriginToleranceMm?: number;
     mprNormalToleranceDeg?: number;
+    referenceCompositeDataUrl?: string;
   }) => {
     const captured = captureCandidate();
     if (!captured) {
@@ -107,7 +119,9 @@ export function useMprSession(params: {
         typeof acceptedDeviation?.mprNormalToleranceDeg === "number"
           ? acceptedDeviation.mprNormalToleranceDeg
           : activeTask.mprNormalToleranceDeg,
+      referenceCompositeDataUrl: acceptedDeviation?.referenceCompositeDataUrl,
       mprPlanes: captured.mprPlanes,
+      viewportCameras: captured.viewportCameras,
     });
     setRefs(loadMprReferences(test.testId));
     setCandidate(captured);

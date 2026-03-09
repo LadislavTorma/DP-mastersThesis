@@ -95,13 +95,9 @@ async function extractImagesFromZip(zipBlob: File): Promise<File[]> {
 const addFile = async (file: File): Promise<string[]> => {
   const name = file.name.toLowerCase();
   const isNiftiName = name.endsWith(".nii") || name.endsWith(".nii.gz");
-  const isNiftiType =
-    file.type === "" ||
-    file.type === "application/x-gzip" ||
-    file.type === "application/gzip" ||
-    file.type === "application/octet-stream";
 
-  if (isNiftiName || isNiftiType) {
+  // Try NIfTI only when the file name explicitly indicates NIfTI.
+  if (isNiftiName) {
     try {
       const imageIds = await createNiftiImageIdsAndCacheMetadata({
         url: URL.createObjectURL(file),

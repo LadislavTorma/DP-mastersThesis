@@ -6,6 +6,15 @@ export type MprPlane = {
   normal: number[] | null;
 };
 
+export type ViewportCameraState = {
+  viewportId: string;
+  focalPoint: number[] | null;
+  position: number[] | null;
+  viewPlaneNormal: number[] | null;
+  viewUp: number[] | null;
+  parallelScale?: number | null;
+};
+
 const toVec = (v: any): number[] | null => {
   if (!v) return null;
   if (Array.isArray(v) && v.length >= 3) return [Number(v[0]), Number(v[1]), Number(v[2])];
@@ -54,6 +63,37 @@ export function readMprPlanes(
   }
 
   return planes.length ? planes : undefined;
+}
+
+export function readViewportCameras(
+  renderingEngineId: string | undefined,
+  viewports: any[]
+): ViewportCameraState[] | undefined {
+  if (!renderingEngineId) return undefined;
+  const re = getRenderingEngine(renderingEngineId);
+  if (!re) return undefined;
+
+  const cameras: ViewportCameraState[] = [];
+
+  for (const vp of viewports ?? []) {
+    const viewportId = (vp as any)?.id ?? (vp as any)?.viewportId;
+    if (!viewportId) continue;
+
+    const viewport = re.getViewport(String(viewportId)) as any;
+    const camera = viewport?.getCamera?.();
+    if (!camera) continue;
+
+    cameras.push({
+      viewportId: String(viewportId),
+      focalPoint: toVec(camera?.focalPoint),
+      position: toVec(camera?.position),
+      viewPlaneNormal: toVec(camera?.viewPlaneNormal),
+      viewUp: toVec(camera?.viewUp),
+      parallelScale: Number.isFinite(camera?.parallelScale) ? Number(camera.parallelScale) : null,
+    });
+  }
+
+  return cameras.length ? cameras : undefined;
 }
 
 export function applyMprPlanes(
@@ -138,6 +178,56 @@ export function applyMprPlanes(
   }
 
   return false;
+}
+
+export function applyViewportCameras(
+  renderingEngineId: string | undefined,
+  cameras: ViewportCameraState[] | undefined
+): boolean {
+  if (!renderingEngineId || !cameras?.length) return false;
+  const re = getRenderingEngine(renderingEngineId);
+  if (!re) return false;
+
+  const updatedViewportIds: string[] = [];
+
+  for (const state of cameras) {
+    if (!state?.viewportId) continue;
+
+    const viewport = re.getViewport(String(state.viewportId)) as any;
+    if (!viewport?.setCamera) continue;
+
+    const nextCamera: Record<string, unknown> = {};
+    const focalPoint = toVec(state.focalPoint);
+    const position = toVec(state.position);
+    const viewPlaneNormal = toVec(state.viewPlaneNormal);
+    const viewUp = toVec(state.viewUp);
+
+    if (focalPoint) nextCamera.focalPoint = focalPoint;
+    if (position) nextCamera.position = position;
+    if (viewPlaneNormal) nextCamera.viewPlaneNormal = normalize(viewPlaneNormal);
+    if (viewUp) nextCamera.viewUp = normalize(viewUp);
+    if (Number.isFinite(state.parallelScale)) nextCamera.parallelScale = Number(state.parallelScale);
+
+    if (!Object.keys(nextCamera).length) continue;
+
+    try {
+      viewport.setCamera(nextCamera);
+      viewport.render?.();
+      updatedViewportIds.push(String(state.viewportId));
+    } catch {
+      // ignore broken viewport state and continue
+    }
+  }
+
+  if (!updatedViewportIds.length) return false;
+
+  try {
+    re.renderViewports(updatedViewportIds);
+  } catch {
+    // ignore
+  }
+
+  return true;
 }
 
 export function formatPoint(pt?: number[] | null): string {

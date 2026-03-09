@@ -23,7 +23,17 @@ import { MPR_TEST, MPR_TEST_CONFIG } from "./testing/mpr/mprConfig";
 import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measuring/MeasuringToolset";
 import MprHintPanel from "./testing/mpr/MprHintPanel";
 import MprResultPanel from "./testing/mpr/MprResultPanel";
-import { applyMprPlanes, formatPoint, normalDiffDeg, originDiffMm, readMprPlanes } from "./testing/measuring/mpr";
+import { scorePlanePose, type PlanePose } from "./testing/mpr/mprPlaneScoring";
+import {
+  applyMprPlanes,
+  applyViewportCameras,
+  formatPoint,
+  normalDiffDeg,
+  originDiffMm,
+  readMprPlanes,
+  readViewportCameras,
+  type ViewportCameraState,
+} from "./testing/measuring/mpr";
 import { useMprSession, type StepResult } from "./testing/mpr/useMprSession";
 import { useAuth } from "../auth/AuthContext";
 import { useAttemptReporter } from "./testing/useAttemptReporter";
@@ -39,6 +49,7 @@ const card =
   "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
 const field =
   "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
+const animationDurationOptionsMs = [4000, 6000, 8000, 10000, 15000, 20000, 30000, 40000, 50000] as const;
 
 function getInitialResults(): Record<string, StepResult> {
   const out: Record<string, StepResult> = {};
@@ -81,6 +92,12 @@ export default function TestingMprPage() {
     yourSolutionUrl?: string;
     referenceSolutionUrl?: string;
   } | null>(null);
+  const [referencePreviewRestoreState, setReferencePreviewRestoreState] = useState<
+    Pick<MprReferenceEntry, "viewportCameras" | "mprPlanes"> | null
+  >(null);
+  const [isShowingReferencePreview, setIsShowingReferencePreview] = useState(false);
+  const [isReferencePreviewAnimating, setIsReferencePreviewAnimating] = useState(false);
+  const [animationDurationMs, setAnimationDurationMs] = useState<number>(40000);
 
   const pendingAutoLoadStepRef = useRef<number | null>(null);
   const { role } = useAuth();
@@ -103,6 +120,10 @@ export default function TestingMprPage() {
   const openResultRef = useRef<() => void>(() => {});
   const getMprPlanes = useCallback(() => {
     return readMprPlanes(renderingEngineId, toolset.viewports as any);
+  }, [renderingEngineId, toolset.viewports]);
+
+  const getViewportCameras = useCallback(() => {
+    return readViewportCameras(renderingEngineId, toolset.viewports as any);
   }, [renderingEngineId, toolset.viewports]);
 
   const drawSvgToCanvas = async (
@@ -230,21 +251,301 @@ export default function TestingMprPage() {
     };
   };
 
+  const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
+  const lerpVec3 = (from?: number[] | null, to?: number[] | null, t?: number) => {
+    if (!from || !to || from.length < 3 || to.length < 3 || typeof t !== "number") {
+      return to ?? from ?? null;
+    }
+
+    return [
+      lerp(Number(from[0]), Number(to[0]), t),
+      lerp(Number(from[1]), Number(to[1]), t),
+      lerp(Number(from[2]), Number(to[2]), t),
+    ];
+  };
+  const normalizeVec3 = (value?: number[] | null) => {
+    if (!value || value.length < 3) return null;
+    const x = Number(value[0]);
+    const y = Number(value[1]);
+    const z = Number(value[2]);
+    const len = Math.sqrt(x * x + y * y + z * z);
+    if (!Number.isFinite(len) || len <= 0) return null;
+    return [x / len, y / len, z / len];
+  };
+  const distance3 = (a?: number[] | null, b?: number[] | null) => {
+    if (!a || !b || a.length < 3 || b.length < 3) return null;
+    return Math.sqrt(
+      Math.pow(Number(a[0]) - Number(b[0]), 2) +
+        Math.pow(Number(a[1]) - Number(b[1]), 2) +
+        Math.pow(Number(a[2]) - Number(b[2]), 2)
+    );
+  };
+  const pickClosestPosition = (
+    referencePosition?: number[] | null,
+    optionA?: number[] | null,
+    optionB?: number[] | null
+  ) => {
+    if (!optionA) return optionB ?? null;
+    if (!optionB) return optionA ?? null;
+    const distA = distance3(referencePosition, optionA);
+    const distB = distance3(referencePosition, optionB);
+    if (distA === null) return optionA;
+    if (distB === null) return optionA;
+    return distA <= distB ? optionA : optionB;
+  };
+
+  const syncMprLinesOverlay = useCallback(() => {
+    if (!renderingEngineId) return;
+
+    try {
+      const toolGroup = (csTools as any)?.ToolGroupManager?.getToolGroup?.(
+        MEASURING_VOLUME_TOOLGROUP.toolGroupId
+      );
+      const tool = toolGroup?.getToolInstance?.("MprLines") as
+        | {
+            _getViewportsInfo?: () => unknown[];
+            mprComputeToolCenter?: (viewportsInfo: unknown[]) => void;
+            updateMprLines?: () => void;
+            create3dMprLines?: () => void;
+          }
+        | undefined;
+
+      const viewportsInfo = tool?._getViewportsInfo?.();
+      if (tool?.mprComputeToolCenter && Array.isArray(viewportsInfo) && viewportsInfo.length >= 2) {
+        tool.mprComputeToolCenter(viewportsInfo);
+      }
+
+      tool?.updateMprLines?.();
+      tool?.create3dMprLines?.();
+
+      const engine = getRenderingEngine(renderingEngineId);
+      engine?.render?.();
+      engine?.renderViewports?.(["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL", "VOLUME_3D"]);
+    } catch {
+      // ignore overlay sync failures
+    }
+  }, [renderingEngineId]);
+
+  const syncMprLinesOverlayFrame = useCallback(() => {
+    if (!renderingEngineId) return;
+
+    try {
+      const toolGroup = (csTools as any)?.ToolGroupManager?.getToolGroup?.(
+        MEASURING_VOLUME_TOOLGROUP.toolGroupId
+      );
+      const tool = toolGroup?.getToolInstance?.("MprLines") as
+        | {
+            _getViewportsInfo?: () => unknown[];
+            mprComputeToolCenter?: (viewportsInfo: unknown[]) => void;
+            updateMprLines?: () => void;
+          }
+        | undefined;
+
+      const viewportsInfo = tool?._getViewportsInfo?.();
+      if (tool?.mprComputeToolCenter && Array.isArray(viewportsInfo) && viewportsInfo.length >= 2) {
+        tool.mprComputeToolCenter(viewportsInfo);
+      }
+
+      tool?.updateMprLines?.();
+    } catch {
+      // ignore per-frame overlay sync failures
+    }
+  }, [renderingEngineId]);
+
+  const resolveEffectiveCameraTargets = useCallback(
+    (state?: Pick<MprReferenceEntry, "viewportCameras" | "mprPlanes"> | null) => {
+      const cameraMap = new Map((state?.viewportCameras ?? []).map((item) => [item.viewportId, item]));
+      const planeMap = new Map((state?.mprPlanes ?? []).map((item) => [item.viewportId, item]));
+      const viewportIds = Array.from(new Set([...cameraMap.keys(), ...planeMap.keys()]));
+
+      const targets: Array<ViewportCameraState | null> = viewportIds.map((viewportId) => {
+          const camera = cameraMap.get(viewportId);
+          const plane = planeMap.get(viewportId);
+
+          const baseFocal = plane?.origin ?? camera?.focalPoint ?? null;
+          const baseNormal = normalizeVec3(plane?.normal ?? camera?.viewPlaneNormal ?? null);
+          const baseViewUp = normalizeVec3(camera?.viewUp ?? null);
+
+          let position = camera?.position ?? null;
+
+          if (baseFocal && baseNormal) {
+            const baseDistance = Math.max(1, distance3(camera?.position ?? null, camera?.focalPoint ?? null) ?? 500);
+            const optionA = [
+              Number(baseFocal[0]) - Number(baseNormal[0]) * baseDistance,
+              Number(baseFocal[1]) - Number(baseNormal[1]) * baseDistance,
+              Number(baseFocal[2]) - Number(baseNormal[2]) * baseDistance,
+            ];
+            const optionB = [
+              Number(baseFocal[0]) + Number(baseNormal[0]) * baseDistance,
+              Number(baseFocal[1]) + Number(baseNormal[1]) * baseDistance,
+              Number(baseFocal[2]) + Number(baseNormal[2]) * baseDistance,
+            ];
+
+            position = pickClosestPosition(camera?.position ?? null, optionA, optionB);
+          }
+
+          if (!camera && !plane) return null;
+
+          return {
+            viewportId,
+            focalPoint: baseFocal,
+            position,
+            viewPlaneNormal: baseNormal,
+            viewUp: baseViewUp,
+            parallelScale: camera?.parallelScale ?? null,
+          };
+        });
+
+      return targets.filter((item): item is ViewportCameraState => Boolean(item));
+    },
+    []
+  );
+
+  const animateViewportCameraTransition = useCallback(
+    async (
+      from: ViewportCameraState[] | undefined,
+      to: ViewportCameraState[] | undefined,
+      durationMs = 650
+    ) => {
+      if (!renderingEngineId || !from?.length || !to?.length) return false;
+
+      const engine = getRenderingEngine(renderingEngineId);
+      if (!engine) return false;
+
+      const fromMap = new Map(from.map((item) => [item.viewportId, item]));
+      const targets = to.filter((item) => fromMap.has(item.viewportId));
+      if (!targets.length) return false;
+
+      await new Promise<void>((resolve) => {
+        const startedAt = performance.now();
+
+        const tick = (now: number) => {
+          const t = Math.max(0, Math.min(1, (now - startedAt) / durationMs));
+
+          for (const target of targets) {
+            const source = fromMap.get(target.viewportId);
+            const viewport: any = engine.getViewport(String(target.viewportId));
+            if (!source || !viewport?.setCamera) continue;
+
+            const nextCamera: Record<string, unknown> = {};
+
+            const focalPoint = lerpVec3(source.focalPoint, target.focalPoint, t);
+            const position = lerpVec3(source.position, target.position, t);
+            const viewPlaneNormal = normalizeVec3(
+              lerpVec3(source.viewPlaneNormal, target.viewPlaneNormal, t)
+            );
+            const viewUp = normalizeVec3(lerpVec3(source.viewUp, target.viewUp, t));
+
+            if (focalPoint) nextCamera.focalPoint = focalPoint;
+            if (position) nextCamera.position = position;
+            if (viewPlaneNormal) nextCamera.viewPlaneNormal = viewPlaneNormal;
+            if (viewUp) nextCamera.viewUp = viewUp;
+
+            if (Number.isFinite(source.parallelScale) && Number.isFinite(target.parallelScale)) {
+              nextCamera.parallelScale = lerp(
+                Number(source.parallelScale),
+                Number(target.parallelScale),
+                t
+              );
+            } else if (Number.isFinite(target.parallelScale)) {
+              nextCamera.parallelScale = Number(target.parallelScale);
+            }
+
+            if (Object.keys(nextCamera).length) {
+              viewport.setCamera(nextCamera);
+              viewport.render?.();
+            }
+          }
+
+          syncMprLinesOverlayFrame();
+
+          try {
+            engine.renderViewports(targets.map((item) => item.viewportId));
+          } catch {
+            // ignore intermediate render failures
+          }
+
+          if (t >= 1) {
+            resolve();
+            return;
+          }
+
+          requestAnimationFrame(tick);
+        };
+
+        requestAnimationFrame(tick);
+      });
+
+      syncMprLinesOverlay();
+      return true;
+    },
+    [renderingEngineId, syncMprLinesOverlay, syncMprLinesOverlayFrame]
+  );
+
+  const applyStoredReferenceState = useCallback(
+    async (state?: Pick<MprReferenceEntry, "viewportCameras" | "mprPlanes">) => {
+      if (!renderingEngineId || !state) return false;
+
+      let applied = false;
+
+      if (state.viewportCameras?.length) {
+        applied = applyViewportCameras(renderingEngineId, state.viewportCameras as any) || applied;
+        if (applied) {
+          await delay(80);
+          syncMprLinesOverlay();
+        }
+      }
+
+      if (state.mprPlanes?.length) {
+        applied = applyMprPlanes(renderingEngineId, state.mprPlanes as any) || applied;
+        if (applied) {
+          await delay(80);
+          syncMprLinesOverlay();
+        }
+      }
+
+      if (applied) {
+        await delay(20);
+        syncMprLinesOverlay();
+      }
+
+      return applied;
+    },
+    [renderingEngineId, syncMprLinesOverlay]
+  );
+
   const buildResultScreenshots = async () => {
     const your = await buildMprComposite();
 
     let reference: { dataUrl: string; width: number; height: number } | null = null;
-    const currentPlanes = getMprPlanes();
 
-    if (renderingEngineId && refForActive?.mprPlanes?.length) {
-      const switched = applyMprPlanes(renderingEngineId, refForActive.mprPlanes as any);
+    if (refForActive?.referenceCompositeDataUrl) {
+      reference = {
+        dataUrl: refForActive.referenceCompositeDataUrl,
+        width: 0,
+        height: 0,
+      };
+    }
+
+    const currentPlanes = getMprPlanes();
+    const currentCameras = getViewportCameras();
+
+    if (
+      !reference &&
+      renderingEngineId &&
+      (refForActive?.viewportCameras?.length || refForActive?.mprPlanes?.length)
+    ) {
+      const switched = await applyStoredReferenceState(refForActive);
       if (switched) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 120));
+        await delay(120);
         reference = await buildMprComposite();
 
-        if (currentPlanes?.length) {
-          applyMprPlanes(renderingEngineId, currentPlanes as any);
-          await new Promise<void>((resolve) => setTimeout(resolve, 80));
+        if (currentCameras?.length || currentPlanes?.length) {
+          await applyStoredReferenceState({
+            viewportCameras: currentCameras,
+            mprPlanes: currentPlanes,
+          });
         }
       }
     }
@@ -302,17 +603,53 @@ export default function TestingMprPage() {
     const refMap = planeMap(refMpr as any[]);
     const candMap = planeMap(candMpr as any[]);
     const ids = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"];
+    const toPose = (plane?: { origin: number[] | null; normal: number[] | null } | null): PlanePose | null => {
+      if (!plane?.origin || !plane?.normal || plane.origin.length < 3 || plane.normal.length < 3) {
+        return null;
+      }
+
+      return {
+        p: [Number(plane.origin[0]), Number(plane.origin[1]), Number(plane.origin[2])],
+        n: [Number(plane.normal[0]), Number(plane.normal[1]), Number(plane.normal[2])],
+      };
+    };
+
+    const planeScores: number[] = [];
     for (const id of ids) {
       const r = refMap.get(id);
       const c = candMap.get(id);
       const oDiff = originDiffMm(r?.origin ?? null, c?.origin ?? null);
       const nDiff = normalDiffDeg(r?.normal ?? null, c?.normal ?? null);
+      const refPose = toPose(r);
+      const candPose = toPose(c);
+      const score =
+        refPose && candPose
+          ? (() => {
+              try {
+                return scorePlanePose(refPose, candPose, {
+                  tolAngleDeg: effectiveMprNormalToleranceDeg,
+                  tolShiftMm: effectiveMprOriginToleranceMm,
+                });
+              } catch {
+                return null;
+              }
+            })()
+          : null;
+
+      if (score) planeScores.push(score.score);
+
       line(`${id} origin`, formatPoint(c?.origin ?? null));
       line(`${id} normal`, formatPoint(c?.normal ?? null));
       line(
         `${id} diff`,
         `${oDiff !== null ? oDiff.toFixed(2) + " mm" : "n/a"}, ${nDiff !== null ? nDiff.toFixed(2) + "°" : "n/a"}`
       );
+      line(`${id} score`, score ? `${score.score.toFixed(1)}%` : "n/a");
+    }
+
+    if (planeScores.length) {
+      const overallScore = planeScores.reduce((sum, value) => sum + value, 0) / planeScores.length;
+      line("Plane score", `${overallScore.toFixed(1)}%`);
     }
 
     const screenshots =
@@ -392,6 +729,7 @@ export default function TestingMprPage() {
     onError: setError,
     onOpenResult: () => openResultRef.current(),
     getMprPlanes,
+    getViewportCameras,
     getActiveViewportId: () => activeViewportId,
   });
 
@@ -423,6 +761,9 @@ export default function TestingMprPage() {
     setSelectedSeries(null);
     setTaskStarted(false);
     setResultScreenshots(null);
+    setReferencePreviewRestoreState(null);
+    setIsShowingReferencePreview(false);
+    setIsReferencePreviewAnimating(false);
     setCandidate(null);
     setSubmittedCandidate(null);
 
@@ -437,6 +778,8 @@ export default function TestingMprPage() {
       setImageIds([]);
       setSeriesList([]);
       setSelectedSeries(null);
+      setReferencePreviewRestoreState(null);
+      setIsShowingReferencePreview(false);
       return;
     }
 
@@ -450,6 +793,8 @@ export default function TestingMprPage() {
     else setImageIds(dataset.imageIds);
 
     setTaskStarted(false);
+    setReferencePreviewRestoreState(null);
+    setIsShowingReferencePreview(false);
     setCandidate(null);
     setSubmittedCandidate(null);
   }, [dataset.imageIds]);
@@ -483,6 +828,8 @@ export default function TestingMprPage() {
 
   const resetCurrentTaskState = () => {
     setTaskStarted(false);
+    setReferencePreviewRestoreState(null);
+    setIsShowingReferencePreview(false);
     setCandidate(null);
     setSubmittedCandidate(null);
     setError(null);
@@ -513,6 +860,8 @@ export default function TestingMprPage() {
   const startTask = () => {
     setTaskStarted(true);
     setResultScreenshots(null);
+    setReferencePreviewRestoreState(null);
+    setIsShowingReferencePreview(false);
     setCandidate(null);
     setError(null);
     setResults((prev) => ({
@@ -522,6 +871,72 @@ export default function TestingMprPage() {
   };
 
   const helpSection = "rounded-xl border border-white/10 bg-black/20 p-3";
+
+  const handleSaveReference = useCallback(async () => {
+    const referenceComposite = await buildMprComposite();
+    saveRef({
+      mprOriginToleranceMm: acceptedMprOriginToleranceMm,
+      mprNormalToleranceDeg: acceptedMprNormalToleranceDeg,
+      referenceCompositeDataUrl: referenceComposite?.dataUrl,
+    });
+  }, [acceptedMprNormalToleranceDeg, acceptedMprOriginToleranceMm, buildMprComposite, saveRef]);
+
+  const applyReferencePlanes = useCallback(async () => {
+    if (isReferencePreviewAnimating) return;
+
+    setIsReferencePreviewAnimating(true);
+
+    try {
+    if (isShowingReferencePreview) {
+      const currentCameras = getViewportCameras();
+      const animated = await animateViewportCameraTransition(
+        currentCameras,
+        resolveEffectiveCameraTargets(referencePreviewRestoreState),
+        animationDurationMs
+      );
+
+      const restored = animated || (await applyStoredReferenceState(referencePreviewRestoreState ?? undefined));
+      if (restored) {
+        syncMprLinesOverlay();
+        setIsShowingReferencePreview(false);
+        setReferencePreviewRestoreState(null);
+      }
+      return;
+    }
+
+    const restoreState = {
+      viewportCameras: getViewportCameras(),
+      mprPlanes: getMprPlanes(),
+    };
+
+    const animated = await animateViewportCameraTransition(
+      restoreState.viewportCameras,
+      resolveEffectiveCameraTargets(refForActive),
+      animationDurationMs
+    );
+
+    const switched = animated || (await applyStoredReferenceState(refForActive));
+    if (!switched) return;
+
+    syncMprLinesOverlay();
+    setReferencePreviewRestoreState(restoreState);
+    setIsShowingReferencePreview(true);
+    } finally {
+      setIsReferencePreviewAnimating(false);
+    }
+  }, [
+    animateViewportCameraTransition,
+    applyStoredReferenceState,
+    getMprPlanes,
+    getViewportCameras,
+    isReferencePreviewAnimating,
+    isShowingReferencePreview,
+    refForActive,
+    referencePreviewRestoreState,
+    resolveEffectiveCameraTargets,
+    syncMprLinesOverlay,
+    animationDurationMs,
+  ]);
 
   const handleSubmit = async () => {
     submit();
@@ -574,6 +989,8 @@ export default function TestingMprPage() {
           resultCandidate={submittedCandidate}
           activeViewportId={activeViewportId}
           resultScreenshots={resultScreenshots ?? undefined}
+          isShowingReferencePreview={isShowingReferencePreview}
+          isReferencePreviewAnimating={isReferencePreviewAnimating}
           onExportPdf={exportResultsPdf}
         />
       );
@@ -667,12 +1084,7 @@ export default function TestingMprPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     className={testingBtnClassName}
-                    onClick={() =>
-                      saveRef({
-                        mprOriginToleranceMm: acceptedMprOriginToleranceMm,
-                        mprNormalToleranceDeg: acceptedMprNormalToleranceDeg,
-                      })
-                    }
+                    onClick={() => void handleSaveReference()}
                     disabled={isLoading}
                   >
                     Ulozit referenciu
@@ -819,15 +1231,49 @@ export default function TestingMprPage() {
             </>
           }
           footerActions={
-            <button
-              className={testingBtnClassName}
-              onClick={() => {
-                void handleSubmit();
-              }}
-              disabled={!taskStarted || isLoading || isSubmitting}
-            >
-              Submit
-            </button>
+            <>
+              {stepResult.status === "submitted" && refForActive ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    className={testingBtnClassName + " justify-center"}
+                    onClick={() => {
+                      void applyReferencePlanes();
+                    }}
+                    disabled={isReferencePreviewAnimating || isLoading}
+                  >
+                    {isReferencePreviewAnimating
+                      ? "Animujem..."
+                      : isShowingReferencePreview
+                        ? "Vrátiť späť"
+                        : "Animácia"}
+                  </button>
+
+                  <select
+                    className={field}
+                    value={animationDurationMs}
+                    onChange={(e) => setAnimationDurationMs(Number(e.target.value) || 40000)}
+                    disabled={isReferencePreviewAnimating || isLoading}
+                    aria-label="Trvanie animácie v milisekundách"
+                  >
+                    {animationDurationOptionsMs.map((duration) => (
+                      <option key={duration} value={duration}>
+                        {duration} ms
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              <button
+                className={testingBtnClassName}
+                onClick={() => {
+                  void handleSubmit();
+                }}
+                disabled={!taskStarted || isLoading || isSubmitting}
+              >
+                Submit
+              </button>
+            </>
           }
         />
 

@@ -2,6 +2,7 @@ import type { MprTask } from "./mprConfig";
 import type { MprReferenceEntry } from "./mprStorage";
 import type { MprCandidate, StepResult } from "./useMprSession";
 import { formatPoint, normalDiffDeg, originDiffMm } from "../measuring/mpr";
+import { scorePlanePose, type PlanePose } from "./mprPlaneScoring";
 
 type Plane = { viewportId: string; origin: number[] | null; normal: number[] | null };
 
@@ -13,7 +14,10 @@ export default function MprResultPanel({
   resultCandidate,
   activeViewportId,
   resultScreenshots,
+  isShowingReferencePreview,
+  isReferencePreviewAnimating,
   onExportPdf,
+  onApplyReference,
 }: {
   helpSectionClass: string;
   stepResult: StepResult;
@@ -25,8 +29,22 @@ export default function MprResultPanel({
     yourSolutionUrl?: string;
     referenceSolutionUrl?: string;
   };
+  isShowingReferencePreview?: boolean;
+  isReferencePreviewAnimating?: boolean;
   onExportPdf?: () => void;
+  onApplyReference?: () => void;
 }) {
+  const toPose = (plane?: { origin: number[] | null; normal: number[] | null } | null): PlanePose | null => {
+    if (!plane?.origin || !plane?.normal || plane.origin.length < 3 || plane.normal.length < 3) {
+      return null;
+    }
+
+    return {
+      p: [Number(plane.origin[0]), Number(plane.origin[1]), Number(plane.origin[2])],
+      n: [Number(plane.normal[0]), Number(plane.normal[1]), Number(plane.normal[2])],
+    };
+  };
+
   const toPlaneMap = (planes?: Plane[]) => {
     const map = new Map<string, { origin: number[] | null; normal: number[] | null }>();
     (planes ?? []).forEach((p) => map.set(p.viewportId, { origin: p.origin, normal: p.normal }));
@@ -46,6 +64,32 @@ export default function MprResultPanel({
       ? refForActive.mprNormalToleranceDeg
       : activeTask.mprNormalToleranceDeg;
 
+  const planeScores = mprViewportIds
+    .map((vpId) => {
+      const refPlane = refMpr.get(vpId);
+      const candPlane = candMpr.get(vpId);
+      const refPose = toPose(refPlane);
+      const candPose = toPose(candPlane);
+      if (!refPose || !candPose) {
+        return null;
+      }
+
+      try {
+        return scorePlanePose(refPose, candPose, {
+          tolAngleDeg: mprNormalTolDeg,
+          tolShiftMm: mprOriginTolMm,
+        });
+      } catch {
+        return null;
+      }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  const overallScore =
+    planeScores.length > 0
+      ? planeScores.reduce((sum, item) => sum + item.score, 0) / planeScores.length
+      : null;
+
   return (
     <>
       {refForActive ? null : (
@@ -63,6 +107,16 @@ export default function MprResultPanel({
         </div>
         {stepResult.message ? <div className="text-sm text-zinc-300">{stepResult.message}</div> : null}
 
+        <div className="rounded-lg border border-white/10 bg-black/30 p-3">
+          <div className="text-xs uppercase tracking-wide text-zinc-400">Plane score</div>
+          <div className="mt-1 text-2xl font-semibold text-zinc-50">
+            {overallScore !== null ? `${overallScore.toFixed(1)}%` : "n/a"}
+          </div>
+          <div className="mt-1 text-xs text-zinc-400">
+            70% rotacia + 30% posun v osi referencnej roviny.
+          </div>
+        </div>
+
         <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
           <div className="text-sm font-semibold text-zinc-100">MPR roviny</div>
           {mprViewportIds.map((vpId) => {
@@ -70,6 +124,21 @@ export default function MprResultPanel({
             const candPlane = candMpr.get(vpId);
             const originDiff = originDiffMm(refPlane?.origin ?? null, candPlane?.origin ?? null);
             const normalDiff = normalDiffDeg(refPlane?.normal ?? null, candPlane?.normal ?? null);
+            const refPose = toPose(refPlane);
+            const candPose = toPose(candPlane);
+            const score =
+              refPose && candPose
+                ? (() => {
+                    try {
+                      return scorePlanePose(refPose, candPose, {
+                        tolAngleDeg: mprNormalTolDeg,
+                        tolShiftMm: mprOriginTolMm,
+                      });
+                    } catch {
+                      return null;
+                    }
+                  })()
+                : null;
             const originOk = originDiff !== null ? originDiff <= mprOriginTolMm : null;
             const normalOk = normalDiff !== null ? normalDiff <= mprNormalTolDeg : null;
             const highlight = activeViewportId === vpId;
@@ -86,11 +155,18 @@ export default function MprResultPanel({
                 <div className="text-zinc-200">Origin: {formatPoint(candPlane?.origin ?? undefined)}</div>
                 <div className="text-zinc-200">Normal: {formatPoint(candPlane?.normal ?? undefined)}</div>
                 <div className="text-zinc-500">Ref origin: {formatPoint(refPlane?.origin ?? undefined)}</div>
+                <div className="text-zinc-500">Ref normal: {formatPoint(refPlane?.normal ?? undefined)}</div>
+                <div className="mt-1 text-sm font-medium text-sky-200">
+                  Score: {score ? `${score.score.toFixed(1)}%` : "n/a"}
+                </div>
                 <div className={originOk ? "text-emerald-200" : originOk === false ? "text-red-200" : "text-zinc-400"}>
-                  Origin diff: {originDiff !== null ? `${originDiff.toFixed(2)} mm` : "n/a"} (tol {mprOriginTolMm} mm)
+                  Shift diff: {score ? `${score.shiftErrMm.toFixed(2)} mm` : originDiff !== null ? `${originDiff.toFixed(2)} mm` : "n/a"} (tol {mprOriginTolMm} mm)
                 </div>
                 <div className={normalOk ? "text-emerald-200" : normalOk === false ? "text-red-200" : "text-zinc-400"}>
-                  Normal diff: {normalDiff !== null ? `${normalDiff.toFixed(2)}°` : "n/a"} (tol {mprNormalTolDeg}°)
+                  Angle diff: {score ? `${score.angleErrDeg.toFixed(2)}°` : normalDiff !== null ? `${normalDiff.toFixed(2)}°` : "n/a"} (tol {mprNormalTolDeg}°)
+                </div>
+                <div className="text-zinc-400">
+                  Partial: angle {score ? `${(score.sAngle * 100).toFixed(1)}%` : "n/a"}, shift {score ? `${(score.sShift * 100).toFixed(1)}%` : "n/a"}
                 </div>
               </div>
             );
@@ -99,6 +175,16 @@ export default function MprResultPanel({
 
         <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2">
           <div className="text-sm font-semibold text-zinc-100">Vizualne porovnanie</div>
+          {isReferencePreviewAnimating ? (
+            <div className="rounded-md border border-amber-400/20 bg-amber-500/10 p-2 text-xs text-amber-100">
+              Prebieha animovaný prechod medzi tvojím riešením a referenciou.
+            </div>
+          ) : null}
+          {isShowingReferencePreview ? (
+            <div className="rounded-md border border-sky-400/20 bg-sky-500/10 p-2 text-xs text-sky-100">
+              Viewer je prepnutý na referenčné nastavenie. Tlačidlom nižšie sa vráti pôvodné riešenie.
+            </div>
+          ) : null}
           <div className="grid grid-cols-1 gap-2">
             <div className="rounded-lg border border-white/10 bg-black/40 p-2">
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-300">Your solution</div>
@@ -132,14 +218,36 @@ export default function MprResultPanel({
           </div>
         </div>
 
-        {onExportPdf ? (
-          <button
-            type="button"
-            onClick={onExportPdf}
-            className="mt-2 w-full rounded-lg border border-white/10 bg-white/10 px-3 py-2 text-sm text-zinc-100 hover:bg-white/20"
-          >
-            Export výsledkov (PDF)
-          </button>
+        {onApplyReference || onExportPdf ? (
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {onApplyReference ? (
+              <button
+                type="button"
+                onClick={onApplyReference}
+                disabled={isReferencePreviewAnimating}
+                className={
+                  "w-full rounded-lg border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-sm text-sky-100 hover:bg-sky-500/20" +
+                  (isReferencePreviewAnimating ? " cursor-wait opacity-60" : "")
+                }
+              >
+                {isReferencePreviewAnimating
+                  ? "Animujem prechod..."
+                  : isShowingReferencePreview
+                    ? "Vrátiť pôvodné riešenie"
+                    : "Prepnúť na referenciu"}
+              </button>
+            ) : null}
+
+            {onExportPdf ? (
+              <button
+                type="button"
+                onClick={onExportPdf}
+                className="w-full rounded-lg border border-white/10 bg-white/10 px-3 py-2 text-sm text-zinc-100 hover:bg-white/20"
+              >
+                Export výsledkov (PDF)
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </>
