@@ -19,9 +19,10 @@ export function useTestingHelpModal(params: {
   introSessionKey: string;
   getTitle: (mode: HelpMode) => string;
   getSubtitle?: (mode: HelpMode) => string | undefined;
+  getCloseLabel?: (mode: HelpMode) => string;
   renderBody: (mode: HelpMode) => ReactNode;
 }) {
-  const { introSessionKey, getTitle, getSubtitle, renderBody } = params;
+  const { introSessionKey, getTitle, getSubtitle, getCloseLabel, renderBody } = params;
 
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<HelpMode>("intro");
@@ -50,10 +51,10 @@ export function useTestingHelpModal(params: {
     const title = getTitle(mode);
     const subtitle = getSubtitle?.(mode);
     const body = renderBody(mode);
-    const closeLabel = mode === "intro" ? "Rozumiem" : "Zavrieť";
+    const closeLabel = getCloseLabel?.(mode) ?? (mode === "intro" ? "Understood" : "Close");
 
     return { open, mode, title, subtitle, body, closeLabel, openHelp, closeHelp };
-  }, [getSubtitle, getTitle, mode, open, renderBody]);
+  }, [getCloseLabel, getSubtitle, getTitle, mode, open, renderBody]);
 
   return model;
 }

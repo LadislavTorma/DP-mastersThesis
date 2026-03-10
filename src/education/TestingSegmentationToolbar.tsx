@@ -24,12 +24,14 @@ export default function TestingSegmentationToolbar({
   onResetAll,
   onUndoLast,
   canUndo,
+  disabled = false,
 }: {
   toolGroupId: string;
   requiredToolKey: string;
   onResetAll: () => void;
   onUndoLast: () => void;
   canUndo: boolean;
+  disabled?: boolean;
 }) {
   const [brushSize, setBrushSize] = useState(8);
   const btnBase =
@@ -81,9 +83,13 @@ export default function TestingSegmentationToolbar({
           <button
             key={key}
             type="button"
-            title={label}
-            className={btnBase + (active ? " ring-2 ring-white/20 bg-white/[0.10]" : "")}
-            onClick={() => activateTool(toolGroupId, key)}
+            title={disabled ? "Start the task to enable tools" : label}
+            className={btnBase + (active ? " ring-2 ring-white/20 bg-white/[0.10]" : "") + (disabled ? " opacity-40 cursor-not-allowed" : "")}
+            onClick={() => {
+              if (disabled) return;
+              activateTool(toolGroupId, key);
+            }}
+            disabled={disabled}
           >
             <Icon className="text-lg" />
           </button>
@@ -94,16 +100,22 @@ export default function TestingSegmentationToolbar({
 
       <button
         type="button"
-        title={canUndo ? "Zmazat segmentaciu" : "Nie je co mazat"}
-        className={btnAction + (canUndo ? "" : " opacity-40 cursor-not-allowed")}
+        title={disabled ? "Start the task to enable tools" : canUndo ? "Zmazat segmentaciu" : "Nie je co mazat"}
+        className={btnAction + (canUndo && !disabled ? "" : " opacity-40 cursor-not-allowed")}
         onClick={onUndoLast}
-        disabled={!canUndo}
-        aria-disabled={!canUndo}
+        disabled={!canUndo || disabled}
+        aria-disabled={!canUndo || disabled}
       >
         <FaUndoAlt className="text-lg" />
       </button>
 
-      <button type="button" title="Resetovat segmentaciu" className={btnDanger} onClick={onResetAll}>
+      <button
+        type="button"
+        title={disabled ? "Start the task to enable tools" : "Resetovat segmentaciu"}
+        className={btnDanger + (disabled ? " opacity-40 cursor-not-allowed" : "")}
+        onClick={onResetAll}
+        disabled={disabled}
+      >
         <FaSyncAlt className="text-lg" />
       </button>
 
@@ -117,6 +129,7 @@ export default function TestingSegmentationToolbar({
           value={brushSize}
           onChange={(e) => setBrushSize(Number(e.target.value))}
           className="mt-1 w-full"
+          disabled={disabled}
         />
       </div>
     </div>

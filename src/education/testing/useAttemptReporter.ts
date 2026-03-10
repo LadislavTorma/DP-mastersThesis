@@ -81,7 +81,7 @@ export function useAttemptReporter({
         lastReportedRef.current = reportKey;
       } catch (err) {
         if (controller.signal.aborted) return;
-        setSubmitError(err instanceof Error ? err.message : "Nepodarilo sa uložiť pokus");
+        setSubmitError(err instanceof Error ? err.message : "Failed to save the attempt");
       } finally {
         if (!controller.signal.aborted) {
           setIsSubmitting(false);

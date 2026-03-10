@@ -56,7 +56,7 @@ export function useMeasuringSession(params: {
     acceptedLocationToleranceMm?: number;
   }) => {
     if (!candidate) {
-      onError("Najprv sprav meranie, potom Uložiť referenciu.");
+      onError("Create a measurement before saving a reference.");
       return;
     }
 
@@ -85,7 +85,7 @@ export function useMeasuringSession(params: {
 
   const submit = () => {
     if (!candidate) {
-      onError("Najprv sprav meranie, potom Submit.");
+      onError("Create a measurement before submitting.");
       return;
     }
 

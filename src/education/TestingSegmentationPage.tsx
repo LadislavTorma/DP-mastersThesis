@@ -942,7 +942,7 @@ export default function TestingSegmentationPage() {
               <button
                 className={testingBtnClassName}
                 onClick={submit}
-                disabled={!taskStarted || isLoading || isSubmitting}
+                disabled={!taskStarted || stepResult.status === "submitted" || isLoading || isSubmitting}
               >
                 Submit
               </button>
@@ -1141,6 +1141,7 @@ export default function TestingSegmentationPage() {
               onResetAll={onResetAll}
               onUndoLast={onUndoLast}
               canUndo={taskStarted}
+              disabled={!taskStarted}
             />
           </div>
 
@@ -1148,6 +1149,8 @@ export default function TestingSegmentationPage() {
             <TestingViewer
               imageIds={imageIds}
               activeToolset={toolset}
+              interactionLocked={!taskStarted}
+              lockMessage="Start the task to enable viewer interaction."
               resetSignal={viewerResetSignal}
               onViewportInfo={(info) => {
                 if (info.renderingEngineId) setRenderingEngineId(info.renderingEngineId);

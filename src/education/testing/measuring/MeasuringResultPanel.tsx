@@ -72,13 +72,13 @@ export default function MeasuringResultPanel({
   const mprOriginTolMm = 1;
   const mprNormalTolDeg = 1;
 
-  const valueSectionTitle = "Nameraná hodnota";
+  const valueSectionTitle = "Measured value";
 
   return (
     <>
       {refForActive ? null : (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
-          Chýba referenčné meranie.
+          Missing reference measurement.
         </div>
       )}
 
@@ -94,40 +94,40 @@ export default function MeasuringResultPanel({
         <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
           <div className="text-sm font-semibold text-zinc-100">{valueSectionTitle}</div>
           <div className={valueOk === null ? "text-zinc-300" : valueOk ? "text-emerald-200" : "text-red-200"}>
-            <span className="text-zinc-400">Nameraná hodnota:</span>{" "}
+            <span className="text-zinc-400">Measured value:</span>{" "}
             {typeof measuredValue === "number" ? `${measuredValue.toFixed(2)} ${activeTask.unit}` : "n/a"}
           </div>
           <div className="text-zinc-200">
-            <span className="text-zinc-400">Referenčná hodnota:</span>{" "}
+            <span className="text-zinc-400">Reference value:</span>{" "}
             {typeof referenceValue === "number" ? `${referenceValue.toFixed(2)} ${activeTask.unit}` : "n/a"}
           </div>
           <div className={valueOk === null ? "text-zinc-300" : valueOk ? "text-emerald-200" : "text-red-200"}>
-            <span className="text-zinc-400">Rozdiel:</span>{" "}
+            <span className="text-zinc-400">Difference:</span>{" "}
             {typeof valueDiff === "number" ? `${valueDiff.toFixed(2)} ${activeTask.unit}` : "n/a"}
             <span className="text-zinc-500"> (tol {valueTolerance} {activeTask.unit})</span>
           </div>
         </div>
 
         <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
-          <div className="text-sm font-semibold text-zinc-100">Body merania</div>
+          <div className="text-sm font-semibold text-zinc-100">Measurement points</div>
           <div>
-            <span className="text-zinc-400">Meranie:</span>{" "}
+            <span className="text-zinc-400">Measurement:</span>{" "}
             {formatPoints(resultCandidate?.pointsWorld)}
           </div>
           <div>
-            <span className="text-zinc-400">Referencia:</span>{" "}
+            <span className="text-zinc-400">Reference:</span>{" "}
             {formatPoints(refForActive?.pointsWorld)}
           </div>
           {hasLocationCheck ? (
             <div className={locationOk ? "text-emerald-200" : "text-red-200"}>
-              <span className="text-zinc-400">Body diff:</span> {locationOk ? "OK" : "FAIL"}
-              <span className="text-zinc-500"> (tol ±{locationToleranceMm} mm)</span>
+              <span className="text-zinc-400">Point diff:</span> {locationOk ? "OK" : "FAIL"}
+              <span className="text-zinc-500"> (tol +/-{locationToleranceMm} mm)</span>
             </div>
           ) : null}
         </div>
 
         <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
-          <div className="text-sm font-semibold text-zinc-100">MPR roviny</div>
+          <div className="text-sm font-semibold text-zinc-100">MPR planes</div>
           {mprViewportIds.map((vpId) => {
             const refPlane = refMpr.get(vpId);
             const candPlane = candMpr.get(vpId);
@@ -166,7 +166,7 @@ export default function MeasuringResultPanel({
             onClick={onExportPdf}
             className="mt-2 w-full rounded-lg border border-white/10 bg-white/10 px-3 py-2 text-sm text-zinc-100 hover:bg-white/20"
           >
-            Export výsledkov (PDF)
+            Export results (PDF)
           </button>
         ) : null}
       </div>

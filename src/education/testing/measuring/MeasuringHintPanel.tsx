@@ -22,21 +22,21 @@ export default function MeasuringHintPanel({
   return (
     <>
       <div className={helpSectionClass + " grid gap-2"}>
-        <div className="font-semibold text-zinc-100">Zadanie</div>
+        <div className="font-semibold text-zinc-100">Assignment</div>
         <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
           {activeTask.hint}
         </div>
       </div>
 
       <div className={helpSectionClass + " grid gap-2"}>
-        <div className="font-semibold text-zinc-100">Odporúčanie</div>
+        <div className="font-semibold text-zinc-100">Recommendation</div>
         {refForActive?.viewportId ? (
           <div className="text-sm font-mono text-zinc-200 tracking-tight">
             <span className="font-semibold text-zinc-100">Viewport:</span> {refForActive.viewportId}
           </div>
         ) : (
           <div className="text-sm font-mono text-zinc-200 tracking-tight">
-            <span className="font-semibold text-zinc-100">Rovina:</span> {activeTask.requiredOrientation}
+            <span className="font-semibold text-zinc-100">Plane:</span> {activeTask.requiredOrientation}
           </div>
         )}
         <div className="text-sm font-mono text-zinc-200 tracking-tight">
@@ -45,19 +45,19 @@ export default function MeasuringHintPanel({
       </div>
 
       <div className={helpSectionClass + " grid gap-2"}>
-        <div className="font-semibold text-zinc-100">Hodnotenie</div>
+        <div className="font-semibold text-zinc-100">Evaluation</div>
         <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
-          <span className="font-semibold text-zinc-100">Hodnota:</span> porovnáva sa s referenciou
-          <span className="text-zinc-300"> (tolerancia {valueTolerance} {activeTask.unit})</span>.
+          <span className="font-semibold text-zinc-100">Value:</span> compared against the reference
+          <span className="text-zinc-300"> (tolerance {valueTolerance} {activeTask.unit})</span>.
         </div>
         {locationToleranceMm ? (
           <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
-            <span className="font-semibold text-zinc-100">Poloha:</span> kontroluje sa, či je meranie na správnom mieste
-            <span className="text-zinc-300"> (±{locationToleranceMm} mm)</span>.
+            <span className="font-semibold text-zinc-100">Location:</span> checks whether the measurement is placed correctly
+            <span className="text-zinc-300"> (+/-{locationToleranceMm} mm)</span>.
           </div>
         ) : null}
         <div className="text-sm font-mono text-zinc-200 leading-relaxed tracking-tight">
-          <span className="font-semibold text-zinc-100">MPR:</span> kontroluje sa správne nastavenie roviny merania podľa viewportu/orientácie.Hodnotené je, iba nastavenie roviny v ktorej prebieha meranie, nie samotné nastavenie MPR viewports. Preto ak je požadovaná rovina AXIAL, stačí, že meranie prebehne v AXIAL rovine, aj keď sú zapnuté všetky 3 MPR viewports.
+          <span className="font-semibold text-zinc-100">MPR:</span> the measurement plane is checked against the viewport or orientation requirement. Only the plane where the measurement is performed is evaluated, not the full MPR viewport setup. If AXIAL is required, it is enough for the measurement to be made in the AXIAL plane even if all 3 MPR viewports are enabled.
         </div>
       </div>
     </>

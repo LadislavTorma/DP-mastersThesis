@@ -24,12 +24,14 @@ export default function TestingMeasuringToolbar({
   onResetAll,
   onUndoLast,
   canUndo,
+  disabled = false,
 }: {
   toolGroupId: string;
   requiredToolKey: string;
   onResetAll: () => void;
   onUndoLast: () => void;
   canUndo: boolean;
+  disabled?: boolean;
 }) {
   const btnBase =
     "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition";
@@ -66,9 +68,13 @@ export default function TestingMeasuringToolbar({
           <button
             key={key}
             type="button"
-            title={label}
-            className={btnBase + (active ? " ring-2 ring-white/20 bg-white/[0.10]" : "")}
-            onClick={() => activateTool(toolGroupId, key)}
+            title={disabled ? "Start the task to enable tools" : label}
+            className={btnBase + (active ? " ring-2 ring-white/20 bg-white/[0.10]" : "") + (disabled ? " opacity-40 cursor-not-allowed" : "")}
+            onClick={() => {
+              if (disabled) return;
+              activateTool(toolGroupId, key);
+            }}
+            disabled={disabled}
           >
             <Icon className="text-lg" />
           </button>
@@ -79,23 +85,24 @@ export default function TestingMeasuringToolbar({
 
       <button
         type="button"
-        title={canUndo ? "Zmazať posledné meranie" : "Nie je čo mazať"}
+        title={disabled ? "Start the task to enable tools" : canUndo ? "Delete the last measurement" : "Nothing to delete"}
         className={
           btnAction +
-          (canUndo ? "" : " opacity-40 cursor-not-allowed")
+          (canUndo && !disabled ? "" : " opacity-40 cursor-not-allowed")
         }
         onClick={onUndoLast}
-        disabled={!canUndo}
-        aria-disabled={!canUndo}
+        disabled={!canUndo || disabled}
+        aria-disabled={!canUndo || disabled}
       >
         <FaUndoAlt className="text-lg" />
       </button>
 
       <button
         type="button"
-        title="Resetovať meranie"
-        className={btnDanger}
+        title={disabled ? "Start the task to enable tools" : "Reset measurement"}
+        className={btnDanger + (disabled ? " opacity-40 cursor-not-allowed" : "")}
         onClick={onResetAll}
+        disabled={disabled}
       >
         <FaSyncAlt className="text-lg" />
       </button>

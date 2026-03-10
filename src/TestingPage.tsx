@@ -18,28 +18,28 @@ export default function TestingPage() {
       title: "Measuring",
       badge: "Tools",
       description:
-        "Pripravené miesto pre úlohy a testovanie meraní (dĺžka, uhol, ROI, a pod.).",
+        "Prepared space for assignments and measurement testing (length, angle, ROI, and similar tools).",
       href: "/education/testing/measuring",
     },
     {
       title: "Segmentation",
       badge: "Tools",
       description:
-        "Pripravené miesto pre testovanie segmentácie (brush/eraser, labelmap, porovnanie).",
+        "Prepared space for segmentation testing (brush/eraser, labelmap, comparison).",
       href: "/education/testing/segmentation",
     },
     {
       title: "MPR lines",
       badge: "Test",
       description:
-        "Test nastavenia MPR rovín (origin + normal) s porovnaním na referenciu.",
+        "Test MPR plane setup (origin + normal) against a saved reference.",
       href: "/education/testing/mpr",
     },
     {
       title: "(TBD)",
       badge: "Soon",
       description:
-        "Zatiaľ placeholder – doplníme podľa toho, aké ďalšie testy budeš chcieť.",
+        "Current placeholder for future tests that may be added later.",
       href: "/education/testing/tbd-2",
     },
   ];
@@ -59,8 +59,8 @@ export default function TestingPage() {
               </span>
             </div>
             <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-              Sekcia na skúšanie nástrojov a edukačné testy. Zatiaľ sú pripravené karty pre
-              Measuring a Segmentation + 2 placeholdery.
+              A section for tool practice and educational tests. Cards for Measuring,
+              Segmentation, and MPR are ready, with one placeholder for future additions.
             </p>
           </div>
 

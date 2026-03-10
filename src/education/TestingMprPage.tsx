@@ -23,6 +23,11 @@ import { MPR_TEST, MPR_TEST_CONFIG } from "./testing/mpr/mprConfig";
 import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measuring/MeasuringToolset";
 import MprHintPanel from "./testing/mpr/MprHintPanel";
 import MprResultPanel from "./testing/mpr/MprResultPanel";
+import {
+  buildMprImprovementHints,
+  formatPlaneLabel,
+  renderMprPdfReport,
+} from "./testing/mpr/mprPdfReport";
 import { scorePlanePose, type PlanePose } from "./testing/mpr/mprPlaneScoring";
 import {
   applyMprPlanes,
@@ -50,6 +55,41 @@ const card =
 const field =
   "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
 const animationDurationOptionsMs = [4000, 6000, 8000, 10000, 15000, 20000, 30000, 40000, 50000] as const;
+const reportViewportOrder = [
+  { viewportId: "CT_AXIAL", label: "Axial" },
+  { viewportId: "CT_SAGITTAL", label: "Sagittal" },
+  { viewportId: "CT_CORONAL", label: "Coronal" },
+  { viewportId: "VOLUME_3D", label: "3D" },
+] as const;
+
+type CapturedViewportSnapshot = {
+  viewportId: string;
+  label: string;
+  canvas: HTMLCanvasElement;
+  dataUrl: string;
+  width: number;
+  height: number;
+};
+
+type SnapshotBundle = {
+  composite?: {
+    dataUrl: string;
+    width: number;
+    height: number;
+  };
+  viewports: CapturedViewportSnapshot[];
+};
+
+type MprReportAssets = {
+  yourCompositeUrl?: string;
+  referenceCompositeUrl?: string;
+  viewportPairs: Array<{
+    viewportId: string;
+    label: string;
+    yourSolutionUrl?: string;
+    referenceSolutionUrl?: string;
+  }>;
+};
 
 function getInitialResults(): Record<string, StepResult> {
   const out: Record<string, StepResult> = {};
@@ -211,15 +251,8 @@ export default function TestingMprPage() {
     }
   };
 
-  const buildMprComposite = async () => {
-    const ids = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL", "VOLUME_3D"];
-    const shots: { id: string; canvas: HTMLCanvasElement | null }[] = [];
-    for (const id of ids) {
-      // eslint-disable-next-line no-await-in-loop
-      const canvas = await captureViewportCanvas(id);
-      shots.push({ id, canvas });
-    }
-    const first = shots.find((s) => s.canvas)?.canvas;
+  const buildCompositeFromSnapshots = (shots: CapturedViewportSnapshot[]) => {
+    const first = shots[0];
     if (!first) return null;
 
     const tileW = first.width;
@@ -230,18 +263,20 @@ export default function TestingMprPage() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
 
-    shots.forEach((s, idx) => {
+    reportViewportOrder.forEach((entry, idx) => {
+      const shot = shots.find((item) => item.viewportId === entry.viewportId);
       const x = (idx % 2) * tileW;
       const y = Math.floor(idx / 2) * tileH;
-      if (s.canvas) {
-        ctx.drawImage(s.canvas, x, y);
-      } else {
-        ctx.fillStyle = "#111";
-        ctx.fillRect(x, y, tileW, tileH);
-        ctx.fillStyle = "#bbb";
-        ctx.font = "16px sans-serif";
-        ctx.fillText(s.id, x + 12, y + 24);
+      if (shot) {
+        ctx.drawImage(shot.canvas, x, y, tileW, tileH);
+        return;
       }
+
+      ctx.fillStyle = "#111";
+      ctx.fillRect(x, y, tileW, tileH);
+      ctx.fillStyle = "#bbb";
+      ctx.font = "16px sans-serif";
+      ctx.fillText(entry.label, x + 12, y + 24);
     });
 
     return {
@@ -249,6 +284,29 @@ export default function TestingMprPage() {
       width: canvas.width,
       height: canvas.height,
     };
+  };
+
+  const captureViewportSnapshots = async () => {
+    const shots: CapturedViewportSnapshot[] = [];
+    for (const entry of reportViewportOrder) {
+      // eslint-disable-next-line no-await-in-loop
+      const canvas = await captureViewportCanvas(entry.viewportId);
+      if (!canvas) continue;
+      shots.push({
+        viewportId: entry.viewportId,
+        label: entry.label,
+        canvas,
+        dataUrl: canvas.toDataURL("image/png"),
+        width: canvas.width,
+        height: canvas.height,
+      });
+    }
+    return shots;
+  };
+
+  const buildMprComposite = async () => {
+    const snapshots = await captureViewportSnapshots();
+    return buildCompositeFromSnapshots(snapshots);
   };
 
   const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -515,45 +573,81 @@ export default function TestingMprPage() {
     [renderingEngineId, syncMprLinesOverlay]
   );
 
-  const buildResultScreenshots = async () => {
-    const your = await buildMprComposite();
+  const buildSnapshotBundle = async (): Promise<SnapshotBundle | null> => {
+    const viewports = await captureViewportSnapshots();
+    if (!viewports.length) return null;
 
-    let reference: { dataUrl: string; width: number; height: number } | null = null;
+    return {
+      composite: buildCompositeFromSnapshots(viewports) ?? undefined,
+      viewports,
+    };
+  };
 
-    if (refForActive?.referenceCompositeDataUrl) {
-      reference = {
-        dataUrl: refForActive.referenceCompositeDataUrl,
-        width: 0,
-        height: 0,
-      };
-    }
+  const buildMprReportAssets = async (): Promise<MprReportAssets | null> => {
+    const restoreState = {
+      viewportCameras: getViewportCameras(),
+      mprPlanes: getMprPlanes(),
+    };
 
-    const currentPlanes = getMprPlanes();
-    const currentCameras = getViewportCameras();
+    let yourBundle: SnapshotBundle | null = null;
+    let referenceBundle: SnapshotBundle | null = null;
 
-    if (
-      !reference &&
-      renderingEngineId &&
-      (refForActive?.viewportCameras?.length || refForActive?.mprPlanes?.length)
-    ) {
-      const switched = await applyStoredReferenceState(refForActive);
-      if (switched) {
-        await delay(120);
-        reference = await buildMprComposite();
-
-        if (currentCameras?.length || currentPlanes?.length) {
-          await applyStoredReferenceState({
-            viewportCameras: currentCameras,
-            mprPlanes: currentPlanes,
-          });
+    const candidateState = submittedCandidate
+      ? {
+          viewportCameras: submittedCandidate.viewportCameras,
+          mprPlanes: submittedCandidate.mprPlanes,
         }
+      : null;
+
+    if (candidateState?.viewportCameras?.length || candidateState?.mprPlanes?.length) {
+      const applied = await applyStoredReferenceState(candidateState);
+      if (applied) {
+        await delay(120);
+        yourBundle = await buildSnapshotBundle();
       }
     }
 
-    if (!your && !reference) return null;
+    if (!yourBundle) {
+      yourBundle = await buildSnapshotBundle();
+    }
+
+    if (refForActive?.viewportCameras?.length || refForActive?.mprPlanes?.length) {
+      const applied = await applyStoredReferenceState(refForActive);
+      if (applied) {
+        await delay(120);
+        referenceBundle = await buildSnapshotBundle();
+      }
+    }
+
+    if (restoreState.viewportCameras?.length || restoreState.mprPlanes?.length) {
+      await applyStoredReferenceState(restoreState);
+    }
+
+    const yourMap = new Map((yourBundle?.viewports ?? []).map((item) => [item.viewportId, item]));
+    const referenceMap = new Map((referenceBundle?.viewports ?? []).map((item) => [item.viewportId, item]));
+    const referenceCompositeUrl = referenceBundle?.composite?.dataUrl ?? refForActive?.referenceCompositeDataUrl;
+
+    if (!yourBundle?.composite?.dataUrl && !referenceCompositeUrl) return null;
+
     return {
-      yourSolutionUrl: your?.dataUrl,
-      referenceSolutionUrl: reference?.dataUrl,
+      yourCompositeUrl: yourBundle?.composite?.dataUrl,
+      referenceCompositeUrl,
+      viewportPairs: reportViewportOrder.map((entry) => ({
+        viewportId: entry.viewportId,
+        label: entry.label,
+        yourSolutionUrl: yourMap.get(entry.viewportId)?.dataUrl,
+        referenceSolutionUrl: referenceMap.get(entry.viewportId)?.dataUrl,
+      })),
+    };
+  };
+
+  const buildResultScreenshots = async () => {
+    const assets = await buildMprReportAssets();
+    if (!assets) return null;
+
+    return {
+      yourSolutionUrl: assets.yourCompositeUrl,
+      referenceSolutionUrl: assets.referenceCompositeUrl,
     };
   };
 
@@ -561,37 +655,6 @@ export default function TestingMprPage() {
     const ref = refForActive;
     const cand = submittedCandidate;
     if (!ref || !cand) return;
-
-    const doc = new jsPDF({ unit: "pt", format: "a4" });
-    let y = 48;
-    const left = 40;
-    const pageHeight = doc.internal.pageSize.getHeight();
-
-    const ensureSpace = (needed: number) => {
-      if (y + needed <= pageHeight - 48) return;
-      doc.addPage();
-      y = 48;
-    };
-    const line = (label: string, value: string) => {
-      ensureSpace(14);
-      doc.text(`${label}:`, left, y);
-      doc.text(value, left + 120, y);
-      y += 12;
-    };
-
-    doc.setFontSize(16);
-    doc.text("MPR Lines Test Result", left, y);
-    y += 18;
-    doc.setFontSize(10);
-
-    line("Test", MPR_TEST.testId);
-    line("Case", activeCase.caseId);
-    line("Task", `${activeTask.taskId} - ${activeTask.title}`);
-    line("Result", stepResult.passed ? "OK" : "FAIL");
-    if (stepResult.message) line("Message", stepResult.message);
-    line("Viewport", activeViewportId ?? "n/a");
-
-    y += 6;
     const refMpr = ref.mprPlanes ?? [];
     const candMpr = cand.mprPlanes ?? [];
     const planeMap = (arr: any[]) => {
@@ -614,8 +677,7 @@ export default function TestingMprPage() {
       };
     };
 
-    const planeScores: number[] = [];
-    for (const id of ids) {
+    const planeMetrics = ids.map((id) => {
       const r = refMap.get(id);
       const c = candMap.get(id);
       const oDiff = originDiffMm(r?.origin ?? null, c?.origin ?? null);
@@ -636,76 +698,95 @@ export default function TestingMprPage() {
             })()
           : null;
 
-      if (score) planeScores.push(score.score);
-
-      line(`${id} origin`, formatPoint(c?.origin ?? null));
-      line(`${id} normal`, formatPoint(c?.normal ?? null));
-      line(
-        `${id} diff`,
-        `${oDiff !== null ? oDiff.toFixed(2) + " mm" : "n/a"}, ${nDiff !== null ? nDiff.toFixed(2) + "°" : "n/a"}`
-      );
-      line(`${id} score`, score ? `${score.score.toFixed(1)}%` : "n/a");
-    }
-
-    if (planeScores.length) {
-      const overallScore = planeScores.reduce((sum, value) => sum + value, 0) / planeScores.length;
-      line("Plane score", `${overallScore.toFixed(1)}%`);
-    }
-
-    const screenshots =
-      resultScreenshots?.yourSolutionUrl || resultScreenshots?.referenceSolutionUrl
-        ? resultScreenshots
-        : await buildResultScreenshots();
-
-    if (screenshots?.yourSolutionUrl || screenshots?.referenceSolutionUrl) {
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const maxWidth = pageWidth - left * 2;
-      const drawLabeledImage = async (title: string, dataUrl?: string) => {
-        if (!dataUrl) return;
-        const img = new Image();
-
-        await new Promise<void>((resolve) => {
-          img.onload = () => resolve();
-          img.onerror = () => resolve();
-          img.src = dataUrl;
-        });
-
-        if (!img.width || !img.height) return;
-
-        const ratio = img.width / img.height || 1;
-        const imgWidth = Math.min(maxWidth, img.width);
-        const imgHeight = imgWidth / ratio;
-
-        ensureSpace(imgHeight + 30);
-        doc.setFontSize(11);
-        doc.text(title, left, y);
-        y += 8;
-        doc.setDrawColor(90, 90, 90);
-        doc.rect(left - 1, y - 1, imgWidth + 2, imgHeight + 2);
-        doc.addImage(dataUrl, "PNG", left, y, imgWidth, imgHeight);
-        y += imgHeight + 16;
+      return {
+        viewportId: id,
+        label: formatPlaneLabel(id),
+        scorePercent: score?.score ?? null,
+        shiftErrMm: score?.shiftErrMm ?? oDiff,
+        angleErrDeg: score?.angleErrDeg ?? nDiff,
+        candidateOriginText: formatPoint(c?.origin ?? null),
+        candidateNormalText: formatPoint(c?.normal ?? null),
+        referenceOriginText: formatPoint(r?.origin ?? null),
+        referenceNormalText: formatPoint(r?.normal ?? null),
       };
+    });
 
-      await drawLabeledImage("Your solution", screenshots?.yourSolutionUrl);
-      await drawLabeledImage("Reference solution", screenshots?.referenceSolutionUrl);
+    const scoredPlanes = planeMetrics.filter((item) => typeof item.scorePercent === "number");
+    const overallScore =
+      scoredPlanes.length > 0
+        ? scoredPlanes.reduce((sum, item) => sum + Number(item.scorePercent ?? 0), 0) / scoredPlanes.length
+        : null;
+    const weakestPlane =
+      scoredPlanes.length > 0
+        ? scoredPlanes.reduce((worst, current) => ((current.scorePercent ?? 0) < (worst.scorePercent ?? 100) ? current : worst), scoredPlanes[0])
+        : planeMetrics[0] ?? null;
+    const maxShiftPlane =
+      planeMetrics.length > 0
+        ? planeMetrics.reduce((worst, current) => ((current.shiftErrMm ?? -1) > (worst.shiftErrMm ?? -1) ? current : worst), planeMetrics[0])
+        : null;
+    const maxAnglePlane =
+      planeMetrics.length > 0
+        ? planeMetrics.reduce((worst, current) => ((current.angleErrDeg ?? -1) > (worst.angleErrDeg ?? -1) ? current : worst), planeMetrics[0])
+        : null;
 
-      ensureSpace(30);
-      doc.setFontSize(10);
-      doc.text("Legenda MPR liniek:", left, y);
-      y += 12;
-      doc.setFillColor(191, 33, 47);
-      doc.rect(left, y - 8, 10, 10, "F");
-      doc.text("Axial", left + 16, y);
-      doc.setFillColor(0, 111, 60);
-      doc.rect(left + 70, y - 8, 10, 10, "F");
-      doc.text("Sagittal", left + 86, y);
-      doc.setFillColor(38, 75, 150);
-      doc.rect(left + 160, y - 8, 10, 10, "F");
-      doc.text("Coronal", left + 176, y);
+    const shiftRatio =
+      typeof maxShiftPlane?.shiftErrMm === "number"
+        ? maxShiftPlane.shiftErrMm / Math.max(effectiveMprOriginToleranceMm, 0.001)
+        : 0;
+    const angleRatio =
+      typeof maxAnglePlane?.angleErrDeg === "number"
+        ? maxAnglePlane.angleErrDeg / Math.max(effectiveMprNormalToleranceDeg, 0.001)
+        : 0;
 
-      doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-      return;
-    }
+    const reportAssets = await buildMprReportAssets();
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+
+    await renderMprPdfReport(doc, {
+      title: "MPR Lines Test Result",
+      subtitle: `${activeCase.title}. ${activeTask.title}`,
+      status: stepResult.passed ? "PASS" : "FAIL",
+      overallScore,
+      mainProblem: stepResult.passed
+        ? "All evaluated MPR planes are within tolerance."
+        : shiftRatio >= angleRatio
+          ? "The MPR plane center is outside the allowed tolerance."
+          : "Plane orientation is outside the allowed tolerance.",
+      biggestDeviation: maxShiftPlane
+        ? `${maxShiftPlane.label} ${typeof maxShiftPlane.shiftErrMm === "number" ? maxShiftPlane.shiftErrMm.toFixed(1) + " mm" : "n/a"}`
+        : "n/a",
+      weakestPlane: weakestPlane
+        ? `${weakestPlane.label}, ${typeof weakestPlane.shiftErrMm === "number" ? weakestPlane.shiftErrMm.toFixed(1) + " mm" : "n/a"}`
+        : "n/a",
+      maxRotationError: maxAnglePlane?.angleErrDeg ?? null,
+      planeMetrics,
+      improvementHints: buildMprImprovementHints(
+        planeMetrics,
+        effectiveMprOriginToleranceMm,
+        effectiveMprNormalToleranceDeg,
+        !!stepResult.passed
+      ),
+      comparison: {
+        yourSolutionTitle: "Your solution",
+        referenceSolutionTitle: "Reference solution",
+        yourCompositeUrl: reportAssets?.yourCompositeUrl ?? resultScreenshots?.yourSolutionUrl,
+        referenceCompositeUrl: reportAssets?.referenceCompositeUrl ?? resultScreenshots?.referenceSolutionUrl,
+        viewportPairs:
+          reportAssets?.viewportPairs ??
+          reportViewportOrder.map((entry) => ({
+            viewportId: entry.viewportId,
+            label: entry.label,
+          })),
+      },
+      technical: {
+        testId: MPR_TEST.testId,
+        caseId: activeCase.caseId,
+        taskId: activeTask.taskId,
+        viewportId: activeViewportId ?? cand.viewportId,
+        message: stepResult.message,
+        originToleranceMm: effectiveMprOriginToleranceMm,
+        normalToleranceDeg: effectiveMprNormalToleranceDeg,
+      },
+    });
 
     doc.save(`mpr_${activeCase.caseId}_${activeTask.taskId}.pdf`);
   };
@@ -841,7 +922,7 @@ export default function TestingMprPage() {
 
   const onResetAll = () => {
     const ok = window.confirm(
-      "Naozaj chces resetovat? Vymaze sa cele MPR nastavenie a stav ulohy."
+      "Do you really want to reset? This will clear the full MPR setup and the task state."
     );
     if (!ok) return;
 
@@ -946,9 +1027,10 @@ export default function TestingMprPage() {
 
   const help = useTestingHelpModal({
     introSessionKey: "dp.testing.mpr.intro.v1",
+    getCloseLabel: (mode) => (mode === "intro" ? "Understood" : "Close"),
     getTitle: (mode) =>
       mode === "intro"
-        ? "Ako pracovat s MPR lines testom"
+        ? "How to work with the MPR lines test"
         : mode === "hint"
           ? `Hint — ${activeCase.title}`
           : `Result — ${activeCase.title}`,
@@ -958,13 +1040,13 @@ export default function TestingMprPage() {
         return (
           <>
             <div className={helpSection}>
-              Tato stranka je test nastavenia MPR lines. Mas 3 kroky (Step 1–3) a kazdy krok ma vlastny ZIP dataset.
+              This page tests MPR line setup. It contains 3 steps (Step 1-3), and each step has its own ZIP dataset.
             </div>
             <div className={helpSection + " grid gap-2"}>
-              <div className="font-semibold text-zinc-100">Postup</div>
-              <div>1) Vyber Step vlavo.</div>
-              <div>2) Klikni "Start task" a nastav MPR lines.</div>
-              <div>3) Klikni "Submit".</div>
+              <div className="font-semibold text-zinc-100">Workflow</div>
+              <div>1) Select a step on the left.</div>
+              <div>2) Click "Start task" and adjust the MPR lines.</div>
+              <div>3) Click "Submit".</div>
             </div>
           </>
         );
@@ -1039,8 +1121,8 @@ export default function TestingMprPage() {
 
       <div className={`${card} h-full min-h-0 overflow-hidden`} style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}>
         <TestingLeftPanel
-          headerTitle="Education = MPR lines test"
-          headerSubtitle={`Rezim: ${author ? "author" : "student"}.`}
+          headerTitle="Education - MPR lines test"
+          headerSubtitle={`Mode: ${author ? "author" : "student"}.`}
           headerTag="MPR"
           inlineActiveDetails={detailsOpen}
           showStandaloneDetails={false}
@@ -1069,9 +1151,9 @@ export default function TestingMprPage() {
               className={testingBtnClassName + " w-full justify-start"}
               type="button"
               disabled={isLoading}
-              onClick={() => help.openHelp("hint")}
+              onClick={() => help.openHelp(stepResult.status === "submitted" ? "result" : "hint")}
             >
-              Assignment
+              {stepResult.status === "submitted" ? "Result" : "Assignment"}
             </button>
           }
           actions={
@@ -1087,7 +1169,7 @@ export default function TestingMprPage() {
                     onClick={() => void handleSaveReference()}
                     disabled={isLoading}
                   >
-                    Ulozit referenciu
+                    Save reference
                   </button>
                   <button
                     className={testingBtnClassName}
@@ -1115,7 +1197,7 @@ export default function TestingMprPage() {
                           setRefs(loadMprReferences(MPR_TEST.testId));
                           setError(null);
                         } catch (err: any) {
-                          setError(err?.message ?? "Chyba pri importe JSON.");
+                          setError(err?.message ?? "Failed to import JSON.");
                         }
                       }}
                     />
@@ -1138,7 +1220,7 @@ export default function TestingMprPage() {
             <>
               {author ? (
                 <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
-                  <div className="text-xs font-semibold text-zinc-300">Akceptovaná odchýlka</div>
+                  <div className="text-xs font-semibold text-zinc-300">Accepted tolerance</div>
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <label className="grid gap-1 text-xs text-zinc-300">
                       Origin (mm)
@@ -1169,36 +1251,36 @@ export default function TestingMprPage() {
               ) : null}
 
               <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Referencia</div>
+                <div className="text-xs font-semibold text-zinc-300">Reference</div>
                 {refForActive ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     MPR planes: {refForActive.mprPlanes?.length ?? 0}
                     {refForActive.viewportId ? <span className="ml-2 text-zinc-400">({refForActive.viewportId})</span> : null}
                     <div className="mt-1 text-[11px] text-zinc-400">
-                      Tol: origin ±{effectiveMprOriginToleranceMm} mm, normal ±{effectiveMprNormalToleranceDeg}°
+                      Tolerance: origin +/-{effectiveMprOriginToleranceMm} mm, normal +/-{effectiveMprNormalToleranceDeg} deg
                     </div>
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">
-                    Nie je ulozena. {author ? "Nastav MPR a uloz." : "Popros autora o referenciu alebo import."}
+                    Not saved. {author ? "Adjust MPR and save it." : "Ask the author for a reference or import one."}
                   </div>
                 )}
               </div>
 
               <div className="rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Posledne nastavenie</div>
+                <div className="text-xs font-semibold text-zinc-300">Latest setup</div>
                 {candidate ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     MPR planes: {candidate.mprPlanes?.length ?? 0}
                     {candidate.viewportId ? <span className="ml-2 text-zinc-400">({candidate.viewportId})</span> : null}
                   </div>
                 ) : (
-                  <div className="mt-1 text-xs text-zinc-400">Zatial nic.</div>
+                  <div className="mt-1 text-xs text-zinc-400">Nothing yet.</div>
                 )}
               </div>
 
               <div className="rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Vysledok</div>
+                <div className="text-xs font-semibold text-zinc-300">Result</div>
                 {stepResult.status === "submitted" ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     <span className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
@@ -1207,7 +1289,7 @@ export default function TestingMprPage() {
                     {stepResult.message ? <div className="mt-1 text-[11px] text-zinc-400">{stepResult.message}</div> : null}
                   </div>
                 ) : (
-                  <div className="mt-1 text-xs text-zinc-400">Zatial neodovzdane.</div>
+                  <div className="mt-1 text-xs text-zinc-400">Not submitted yet.</div>
                 )}
               </div>
 
@@ -1242,10 +1324,10 @@ export default function TestingMprPage() {
                     disabled={isReferencePreviewAnimating || isLoading}
                   >
                     {isReferencePreviewAnimating
-                      ? "Animujem..."
+                      ? "Animating..."
                       : isShowingReferencePreview
-                        ? "Vrátiť späť"
-                        : "Animácia"}
+                        ? "Restore"
+                        : "Animation"}
                   </button>
 
                   <select
@@ -1253,7 +1335,7 @@ export default function TestingMprPage() {
                     value={animationDurationMs}
                     onChange={(e) => setAnimationDurationMs(Number(e.target.value) || 40000)}
                     disabled={isReferencePreviewAnimating || isLoading}
-                    aria-label="Trvanie animácie v milisekundách"
+                    aria-label="Animation duration in milliseconds"
                   >
                     {animationDurationOptionsMs.map((duration) => (
                       <option key={duration} value={duration}>
@@ -1269,7 +1351,7 @@ export default function TestingMprPage() {
                 onClick={() => {
                   void handleSubmit();
                 }}
-                disabled={!taskStarted || isLoading || isSubmitting}
+                disabled={!taskStarted || stepResult.status === "submitted" || isLoading || isSubmitting}
               >
                 Submit
               </button>
@@ -1285,6 +1367,7 @@ export default function TestingMprPage() {
               onResetAll={onResetAll}
               onUndoLast={() => {}}
               canUndo={false}
+              disabled={!taskStarted}
             />
           </div>
 
@@ -1292,6 +1375,8 @@ export default function TestingMprPage() {
             <TestingViewer
               imageIds={imageIds}
               activeToolset={toolset}
+              interactionLocked={!taskStarted}
+              lockMessage="Start the task to enable viewer interaction."
               resetSignal={viewerResetSignal}
               onViewportInfo={(info) => {
                 if (info.renderingEngineId) setRenderingEngineId(info.renderingEngineId);

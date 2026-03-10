@@ -104,7 +104,7 @@ export function useMprSession(params: {
   }) => {
     const captured = captureCandidate();
     if (!captured) {
-      onError("Najprv nastav MPR roviny, potom Uložiť referenciu.");
+      onError("Set the MPR planes before saving a reference.");
       return;
     }
 
@@ -131,7 +131,7 @@ export function useMprSession(params: {
   const submit = () => {
     const captured = captureCandidate();
     if (!captured) {
-      onError("Najprv nastav MPR roviny, potom Submit.");
+      onError("Set the MPR planes before submitting.");
       return;
     }
 
@@ -147,7 +147,7 @@ export function useMprSession(params: {
             status: "submitted",
             tries: (prevStep.tries ?? 0) + 1,
             passed: false,
-            message: "Chyba referencia. Otvor ?author=1 a uloz referenciu.",
+            message: "Missing reference. Open ?author=1 and save a reference.",
           },
         };
       });
@@ -176,7 +176,7 @@ export function useMprSession(params: {
         const c = candMap.get(vpId);
         if (!c) {
           passed = false;
-          message = `Chyba MPR rovina ${vpId}.`;
+          message = `Missing MPR plane ${vpId}.`;
           break;
         }
 
@@ -185,13 +185,13 @@ export function useMprSession(params: {
 
         if (originDiff !== null && originDiff > mprOriginTolMm) {
           passed = false;
-          message = "MPR origin mimo tolerancie.";
+          message = "MPR origin is outside the allowed tolerance.";
           break;
         }
 
         if (normalDiff !== null && normalDiff > mprNormalTolDeg) {
           passed = false;
-          message = "MPR normal mimo tolerancie.";
+          message = "MPR normal is outside the allowed tolerance.";
           break;
         }
       }

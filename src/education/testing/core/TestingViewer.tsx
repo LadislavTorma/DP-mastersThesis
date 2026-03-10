@@ -20,6 +20,8 @@ export type TestingViewerProps<TCandidate = unknown> = {
   onViewportInfo?: (info: { viewportId?: string; orientation?: string; renderingEngineId?: string }) => void;
   onViewportActivated?: (viewportId?: string) => void;
   resetSignal?: number;
+  interactionLocked?: boolean;
+  lockMessage?: string;
 };
 
 export default function TestingViewer<TCandidate = unknown>({
@@ -29,6 +31,8 @@ export default function TestingViewer<TCandidate = unknown>({
   onViewportInfo,
   onViewportActivated,
   resetSignal,
+  interactionLocked = false,
+  lockMessage = "Click Start task to unlock the viewer.",
 }: TestingViewerProps<TCandidate>) {
   const toolGroupsCreatedRef = useRef(false);
   const lastViewportIdRef = useRef<string | undefined>(undefined);
@@ -192,15 +196,28 @@ export default function TestingViewer<TCandidate = unknown>({
   }
 
   return (
-    <DynamicLayout
-      renderingEngineId={renderingEngineId}
-      volumeId={activeToolset.volumeId}
-      imageIds={imageIds}
-      viewports={activeToolset.viewports as any}
-      onViewportActivated={(viewportId) => {
-        lastViewportIdRef.current = viewportId;
-        onViewportActivated?.(viewportId);
-      }}
-    />
+    <div className="relative h-full min-h-0">
+      <div className={interactionLocked ? "h-full min-h-0 pointer-events-none select-none" : "h-full min-h-0"}>
+        <DynamicLayout
+          renderingEngineId={renderingEngineId}
+          volumeId={activeToolset.volumeId}
+          imageIds={imageIds}
+          viewports={activeToolset.viewports as any}
+          onViewportActivated={(viewportId) => {
+            lastViewportIdRef.current = viewportId;
+            onViewportActivated?.(viewportId);
+          }}
+        />
+      </div>
+
+      {interactionLocked ? (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
+          <div className="mx-6 max-w-md rounded-2xl border border-white/10 bg-zinc-950/90 px-5 py-4 text-center shadow-xl shadow-black/30">
+            <div className="text-sm font-semibold text-zinc-100">Viewer locked</div>
+            <div className="mt-2 text-sm leading-relaxed text-zinc-300">{lockMessage}</div>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

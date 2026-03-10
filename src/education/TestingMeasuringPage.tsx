@@ -3,7 +3,6 @@ import { getRenderingEngine } from "@cornerstonejs/core";
 import * as csTools from "@cornerstonejs/tools";
 import { jsPDF } from "jspdf";
 
-import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { activateTool } from "../viewer/DCMviewer/ToolService";
 import {
   buildSeriesIndex,
@@ -71,8 +70,6 @@ export default function TestingMeasuringPage() {
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(null);
 
-  const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
-  const [isPickingFiles, setIsPickingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [acceptedTolerance, setAcceptedTolerance] = useState<number>(activeTask.tolerance);
   const [acceptedLocationToleranceMm, setAcceptedLocationToleranceMm] = useState<number>(activeTask.locationToleranceMm ?? 0);
@@ -80,13 +77,14 @@ export default function TestingMeasuringPage() {
   const [viewerResetSignal, setViewerResetSignal] = useState(0);
 
   const [taskStarted, setTaskStarted] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
 
   const pendingAutoLoadStepRef = useRef<number | null>(null);
   const { role } = useAuth();
   const author = useMemo(() => role === "PROFESSOR", [role]);
 
-  const isLoading = dataset.status === "loading" || isPickingFiles;
+  const isLoading = dataset.status === "loading";
 
   const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
@@ -214,7 +212,7 @@ export default function TestingMeasuringPage() {
       y += 8;
       ensureSpace(20);
       doc.setFontSize(12);
-      doc.text("MPR roviny", left, y);
+      doc.text("MPR planes", left, y);
       y += 14;
       doc.setFontSize(10);
 
@@ -326,7 +324,6 @@ export default function TestingMeasuringPage() {
   useEffect(() => {
     dataset.reset();
     setError(null);
-    setPickedFilesCount(0);
     setImageIds([]);
     setSeriesList([]);
     setSelectedSeries(null);
@@ -378,43 +375,6 @@ export default function TestingMeasuringPage() {
     dataset.reset();
     pendingAutoLoadStepRef.current = idx;
     setStepIndex(idx);
-  };
-
-  const goPrev = () => requestStep(stepIndex - 1);
-  const goNext = () => requestStep(stepIndex + 1);
-
-  const onPickFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-
-    setPickedFilesCount(files.length);
-    setError(null);
-    setIsPickingFiles(true);
-
-    try {
-      const all: string[] = [];
-      for (const f of files) {
-        const ids = await handleFileUpload(f);
-        all.push(...ids);
-      }
-
-      const index = buildSeriesIndex(all);
-      setSeriesList(index);
-
-      const best = pickDefaultSeries(index);
-      setSelectedSeries(best);
-
-      if (best) setImageIds(sortSeriesImageIds(best));
-      else setImageIds(all);
-
-      setTaskStarted(false);
-      setCandidate(null);
-      setSubmittedCandidate(null);
-    } catch (e: any) {
-      setError(e?.message ?? "Chyba pri nahratí súborov.");
-    } finally {
-      setIsPickingFiles(false);
-    }
   };
 
   const onSelectSeries = (seriesInstanceUid: string) => {
@@ -489,7 +449,7 @@ export default function TestingMeasuringPage() {
 
   const onResetAll = () => {
     const ok = window.confirm(
-      "Naozaj chceš resetovať? Vymaže sa celé meranie a nastavenia z tejto úlohy."
+      "Do you really want to reset? This will clear the measurement and all settings for this task."
     );
     if (!ok) return;
 
@@ -567,9 +527,10 @@ export default function TestingMeasuringPage() {
 
   const help = useTestingHelpModal({
     introSessionKey: "dp.testing.measuring.intro.v1",
+    getCloseLabel: (mode) => (mode === "intro" ? "Understood" : "Close"),
     getTitle: (mode) =>
       mode === "intro"
-        ? "Ako pracovať s Measuring testom"
+        ? "How to work with the Measuring test"
         : mode === "hint"
           ? `Hint — ${activeCase.title}`
           : `Result — ${activeCase.title}`,
@@ -579,20 +540,20 @@ export default function TestingMeasuringPage() {
         return (
           <>
             <div className={helpSection}>
-              Táto stránka je test merania (Length / CobbAngle / ROI). Máš 3 kroky (Step 1–3) a každý krok má vlastný ZIP dataset.
+              This page is a measurement test (Length / CobbAngle / ROI). It contains 3 steps (Step 1-3), and each step has its own ZIP dataset.
             </div>
             <div className={helpSection + " grid gap-2"}>
-              <div className="font-semibold text-zinc-100">Postup</div>
-              <div>1) Vyber Step vľavo.</div>
-              <div>2) Klikni „Načítať dataset (ZIP)“ (alebo re-load klikom na aktívny step).</div>
-              <div>3) Klikni „Start task“ a urob meranie správnym toolom.</div>
-              <div>4) Klikni „Submit“.</div>
+              <div className="font-semibold text-zinc-100">Workflow</div>
+              <div>1) Select a step on the left.</div>
+              <div>2) Load the dataset ZIP for that step.</div>
+              <div>3) Click "Start task" and perform the measurement with the correct tool.</div>
+              <div>4) Click "Submit".</div>
             </div>
             <div className={helpSection + " grid gap-2"}>
-              <div className="font-semibold text-zinc-100">Čo sa hodnotí</div>
-              <div>- správna rovina / orientácia (ak je vyžadovaná)</div>
-              <div>- hodnota merania vs referencia (tolerancia)</div>
-              <div>- poloha merania (ak je zapnutá location tolerancia)</div>
+              <div className="font-semibold text-zinc-100">What is evaluated</div>
+              <div>- correct plane or orientation, if required</div>
+              <div>- measurement value versus the reference within tolerance</div>
+              <div>- measurement location, if location tolerance is enabled</div>
             </div>
           </>
         );
@@ -663,58 +624,45 @@ export default function TestingMeasuringPage() {
 
       <div className={`${card} h-full min-h-0 overflow-hidden`} style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}>
         <TestingLeftPanel
-          headerTitle="Education = Measuring testing"
-          headerSubtitle={`Režim: ${author ? "author" : "student"}.`}
-          headerTag="MPR"
+          headerTitle="Education - Measuring test"
+          headerSubtitle={`Mode: ${author ? "author" : "student"}.`}
+          headerTag="MEAS"
+          inlineActiveDetails={detailsOpen}
+          showStandaloneDetails={false}
           alert={alertNode}
           cases={caseItems}
           activeCaseIndex={stepIndex}
           isLoading={isLoading}
           onSelectCase={(idx) => {
             if (isLoading) return;
+            setDetailsOpen(true);
             requestStep(idx);
           }}
           onReloadActiveCase={() => {
             if (isLoading) return;
+            if (!detailsOpen) {
+              setDetailsOpen(true);
+              void loadCaseDataset();
+              return;
+            }
             void loadCaseDataset();
           }}
           activeTaskTitle={`${activeCase.title}. ${activeTask.title}`}
           activeTaskHint={activeTask.hint}
           taskActionButton={
             <button
-              className={testingBtnClassName}
+              className={testingBtnClassName + " w-full justify-start"}
               type="button"
               disabled={isLoading}
               onClick={() => help.openHelp(stepResult.status === "submitted" ? "result" : "hint")}
             >
-              {stepResult.status === "submitted" ? "Result" : "Hint"}
+              {stepResult.status === "submitted" ? "Result" : "Assignment"}
             </button>
           }
           actions={
             <>
-              <div className="grid grid-cols-2 gap-2">
-                <button className={testingBtnClassName} onClick={goPrev} disabled={stepIndex === 0 || isLoading}>
-                  Predošlé
-                </button>
-                <button
-                  className={testingBtnClassName}
-                  onClick={goNext}
-                  disabled={stepIndex === MEASURING_TEST_CONFIG.cases.length - 1 || isLoading}
-                >
-                  Ďalšie
-                </button>
-              </div>
-
               <button className={testingBtnClassName} onClick={startTask} disabled={!imageIds.length || isLoading}>
                 Start task
-              </button>
-
-              <button
-                className={testingBtnClassName}
-                onClick={submit}
-                disabled={!taskStarted || isLoading || isSubmitting}
-              >
-                Submit
               </button>
 
               {author ? (
@@ -731,7 +679,7 @@ export default function TestingMeasuringPage() {
                     }
                     disabled={!candidate || isLoading}
                   >
-                    Uložiť referenciu
+                    Save reference
                   </button>
                   <button
                     className={testingBtnClassName}
@@ -759,7 +707,7 @@ export default function TestingMeasuringPage() {
                           setRefs(loadReferences(MEASURING_TEST));
                           setError(null);
                         } catch (err: any) {
-                          setError(err?.message ?? "Chyba pri importe JSON.");
+                          setError(err?.message ?? "Failed to import JSON.");
                         }
                       }}
                     />
@@ -782,10 +730,10 @@ export default function TestingMeasuringPage() {
             <>
               {author ? (
                 <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
-                  <div className="text-xs font-semibold text-zinc-300">Akceptovaná odchýlka</div>
+                  <div className="text-xs font-semibold text-zinc-300">Accepted tolerance</div>
                   <div className="mt-2 grid gap-2">
                     <label className="grid gap-1 text-xs text-zinc-300">
-                      Hodnota ({activeTask.unit})
+                      Value ({activeTask.unit})
                       <input
                         type="number"
                         step="0.1"
@@ -798,7 +746,7 @@ export default function TestingMeasuringPage() {
                     </label>
                     {activeTask.locationToleranceMm ? (
                       <label className="grid gap-1 text-xs text-zinc-300">
-                        Poloha (mm)
+                        Location (mm)
                         <input
                           type="number"
                           step="0.1"
@@ -815,7 +763,7 @@ export default function TestingMeasuringPage() {
               ) : null}
 
               <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Referencia</div>
+                <div className="text-xs font-semibold text-zinc-300">Reference</div>
                 {refForActive ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     {refForActive.value.toFixed(2)} {activeTask.unit}
@@ -827,19 +775,19 @@ export default function TestingMeasuringPage() {
                       {refForActive.viewportId ? `, ${refForActive.viewportId}` : ""})
                     </span>
                     <div className="mt-1 text-[11px] text-zinc-400">
-                      Tol: ±{effectiveTolerance} {activeTask.unit}
-                      {effectiveLocationToleranceMm ? `, poloha ±${effectiveLocationToleranceMm} mm` : ""}
+                      Tolerance: +/-{effectiveTolerance} {activeTask.unit}
+                      {effectiveLocationToleranceMm ? `, location +/-${effectiveLocationToleranceMm} mm` : ""}
                     </div>
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">
-                    Nie je uložená. {author ? "Sprav meranie a ulož." : "Popros autora o referenciu alebo import."}
+                    Not saved. {author ? "Create a measurement and save it." : "Ask the author for a reference or import one."}
                   </div>
                 )}
               </div>
 
               <div className="rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Posledné meranie</div>
+                <div className="text-xs font-semibold text-zinc-300">Latest measurement</div>
                 {candidate ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     {candidate.toolKey}. {candidate.value.toFixed(2)} {candidate.unit}
@@ -852,12 +800,12 @@ export default function TestingMeasuringPage() {
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-1 text-xs text-zinc-400">Zatiaľ nič.</div>
+                  <div className="mt-1 text-xs text-zinc-400">Nothing yet.</div>
                 )}
               </div>
 
               <div className="rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Výsledok</div>
+                <div className="text-xs font-semibold text-zinc-300">Result</div>
                 {stepResult.status === "submitted" ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     <span className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
@@ -869,30 +817,8 @@ export default function TestingMeasuringPage() {
                     <div className="mt-1 text-[11px] text-zinc-400">{stepResult.message}</div>
                   </div>
                 ) : (
-                  <div className="mt-1 text-xs text-zinc-400">Zatiaľ neodovzdané.</div>
+                  <div className="mt-1 text-xs text-zinc-400">Not submitted yet.</div>
                 )}
-              </div>
-
-              <div className="mt-3">
-                <div className="text-xs font-semibold text-zinc-300">Upload (fallback)</div>
-                <input
-                  id="dicom-upload-measuring"
-                  type="file"
-                  multiple
-                  accept=".dcm,.zip,application/dicom"
-                  onChange={onPickFiles}
-                  className="sr-only"
-                  disabled={isLoading}
-                />
-                <label
-                  htmlFor="dicom-upload-measuring"
-                  className={testingBtnClassName + " mt-2 cursor-pointer select-none"}
-                >
-                  Nahrať vlastné DICOM
-                </label>
-                <div className="mt-2 text-xs text-zinc-400">
-                  {pickedFilesCount ? `Vybraté súbory: ${pickedFilesCount}` : "Vyber .dcm alebo .zip."}
-                </div>
               </div>
 
               {seriesList.length > 1 ? (
@@ -914,6 +840,17 @@ export default function TestingMeasuringPage() {
               ) : null}
             </>
           }
+          footerActions={
+            <>
+              <button
+                className={testingBtnClassName}
+                onClick={submit}
+                disabled={!taskStarted || stepResult.status === "submitted" || isLoading || isSubmitting}
+              >
+                Submit
+              </button>
+            </>
+          }
         />
 
         <div className="h-full min-h-0" style={{ display: "grid", gridTemplateColumns: "56px 1fr" }}>
@@ -924,6 +861,7 @@ export default function TestingMeasuringPage() {
               onResetAll={onResetAll}
               onUndoLast={onUndoLast}
               canUndo={hasAnnotations}
+              disabled={!taskStarted}
             />
           </div>
 
@@ -931,6 +869,8 @@ export default function TestingMeasuringPage() {
             <TestingViewer
               imageIds={imageIds}
               activeToolset={toolset}
+              interactionLocked={!taskStarted}
+              lockMessage="Start the task to enable viewer interaction."
               resetSignal={viewerResetSignal}
               onViewportInfo={(info) => {
                 if (info.renderingEngineId) setRenderingEngineId(info.renderingEngineId);

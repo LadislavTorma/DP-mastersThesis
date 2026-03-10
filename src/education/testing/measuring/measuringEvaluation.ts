@@ -25,7 +25,7 @@ export function evaluateMeasuringCandidate(params: {
   if (candidate.toolKey !== task.toolKey) {
     return {
       passed: false,
-      message: `Použi tool ${task.toolKey}. Teraz si spravil ${candidate.toolKey}.`,
+      message: `Use the ${task.toolKey} tool. You used ${candidate.toolKey}.`,
       checks: {},
     };
   }
@@ -33,7 +33,7 @@ export function evaluateMeasuringCandidate(params: {
   if (!ref && !authorMode) {
     return {
       passed: false,
-      message: "Chýba referencia. Otvor stránku s ?author=1 a ulož referenciu, alebo importuj JSON.",
+      message: "Missing reference. Open the page with ?author=1 and save a reference, or import JSON.",
       checks: {},
     };
   }
@@ -48,7 +48,7 @@ export function evaluateMeasuringCandidate(params: {
     checks.orientation = { expected: task.requiredOrientation, actual: actual ?? "UNKNOWN", ok };
     if (!ok) {
       passed = false;
-      msg = `Zlá rovina. Očakáva sa ${task.requiredOrientation}, meral si ${actual}.`;
+      msg = `Wrong plane. Expected ${task.requiredOrientation}, but measured in ${actual}.`;
     }
   }
 
@@ -65,7 +65,7 @@ export function evaluateMeasuringCandidate(params: {
 
     if (!ok) {
       passed = false;
-      msg = `Mimo tolerancie. Rozdiel ${diff.toFixed(2)} ${task.unit}, tolerancia ${valueTolerance} ${task.unit}.`;
+      msg = `Outside tolerance. Difference ${diff.toFixed(2)} ${task.unit}, tolerance ${valueTolerance} ${task.unit}.`;
     }
 
     if (passed && locationToleranceMm && ref.pointsWorld && candidate.pointsWorld) {
@@ -73,7 +73,7 @@ export function evaluateMeasuringCandidate(params: {
       checks.location = { toleranceMm: locationToleranceMm, ok: locOk };
       if (!locOk) {
         passed = false;
-        msg = "Meranie je pravdepodobne na inom mieste. Skús kliknúť bližšie k cieľu.";
+        msg = "The measurement is probably in a different location. Try clicking closer to the target.";
       }
     }
   }

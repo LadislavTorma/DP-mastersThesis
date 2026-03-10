@@ -22,7 +22,7 @@ export type MprTestDefinition = {
 export const MPR_TEST: MprTestDefinition = {
   testId: "mpr_exam_1",
   title: "MPR lines test",
-  description: "3 ulohy, 3 dataset ZIPy. Vyhodnocuju sa iba MPR roviny.",
+  description: "3 tasks, 3 dataset ZIP files. Only MPR planes are evaluated.",
   cases: [
     {
       caseId: "step-1",
@@ -31,8 +31,8 @@ export const MPR_TEST: MprTestDefinition = {
       tasks: [
         {
           taskId: "t1",
-          title: "Nastav MPR roviny (Step 1)",
-          hint: "Uprav MPR lines tak, aby roviny sedeli s referenciou.",
+          title: "Set MPR planes (Step 1)",
+          hint: "Adjust the MPR lines so the planes match the reference.",
           requiredOrientation: "ANY",
           mprOriginToleranceMm: 1,
           mprNormalToleranceDeg: 1,
@@ -46,8 +46,8 @@ export const MPR_TEST: MprTestDefinition = {
       tasks: [
         {
           taskId: "t2",
-          title: "Nastav MPR roviny (Step 2)",
-          hint: "Nastav osi MPR tak, aby zodpovedali referencii.",
+          title: "Set MPR planes (Step 2)",
+          hint: "Set the MPR axes so they match the reference.",
           requiredOrientation: "ANY",
           mprOriginToleranceMm: 1,
           mprNormalToleranceDeg: 1,
@@ -61,8 +61,8 @@ export const MPR_TEST: MprTestDefinition = {
       tasks: [
         {
           taskId: "t3",
-          title: "Nastav MPR roviny (Step 3)",
-          hint: "Dolad MPR roviny tak, aby sa zhodovali s referenciou.",
+          title: "Set MPR planes (Step 3)",
+          hint: "Fine-tune the MPR planes so they align with the reference.",
           requiredOrientation: "ANY",
           mprOriginToleranceMm: 1,
           mprNormalToleranceDeg: 1,

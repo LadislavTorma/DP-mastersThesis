@@ -65,7 +65,7 @@ export async function importReferencesJsonFile(
 ) {
   const txt = await file.text();
   const parsed = JSON.parse(txt);
-  if (!parsed || typeof parsed !== "object") throw new Error("Neplatný JSON formát.");
+  if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON format.");
   localStorage.setItem(storageKey(test.testId), JSON.stringify(parsed, null, 2));
 }
 

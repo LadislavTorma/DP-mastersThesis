@@ -38,7 +38,7 @@ export type MeasuringTestDefinition = {
 export const MEASURING_TEST: MeasuringTestDefinition = {
   testId: "measuring_exam_1",
   title: "Measuring exam 1",
-  description: "3 úlohy, 3 dataset ZIPy. Každá úloha vyžaduje konkrétny tool a vyhodnocuje sa podľa referencie.",
+  description: "3 tasks, 3 dataset ZIP files. Each task requires a specific tool and is evaluated against a reference.",
   cases: [
     {
       caseId: "step-1",
@@ -47,8 +47,8 @@ export const MEASURING_TEST: MeasuringTestDefinition = {
       tasks: [
         {
           taskId: "t1",
-          title: "Zmeraj vzdialenosť medzi dvoma bodmi (Length)",
-          hint: "Použi Length. Odmeraj priemer alebo dĺžku štruktúry, ktorú máš v zadanej scéne.",
+          title: "Measure the distance between two points (Length)",
+          hint: "Use Length. Measure the diameter or length of the structure visible in the assigned scene.",
           toolKey: "Length",
           valueKind: "lengthMm",
           requiredOrientation: "ANY",
@@ -65,8 +65,8 @@ export const MEASURING_TEST: MeasuringTestDefinition = {
       tasks: [
         {
           taskId: "t2",
-          title: "Zmeraj uhol (CobbAngle)",
-          hint: "Použi CobbAngle. Sprav 2 čiary a odmeraj uhol medzi nimi.",
+          title: "Measure the angle (CobbAngle)",
+          hint: "Use CobbAngle. Create 2 lines and measure the angle between them.",
           toolKey: "CobbAngle",
           valueKind: "angleDeg",
           requiredOrientation: "ANY",
@@ -83,8 +83,8 @@ export const MEASURING_TEST: MeasuringTestDefinition = {
       tasks: [
         {
           taskId: "t3",
-          title: "Zmeraj priemernú HU hodnotu v ROI (EllipticalROI)",
-          hint: "Použi EllipticalROI. Nakresli ROI do homogénnej oblasti a odčítaj mean HU.",
+          title: "Measure the mean HU value in ROI (EllipticalROI)",
+          hint: "Use EllipticalROI. Draw the ROI in a homogeneous area and read the mean HU value.",
           toolKey: "EllipticalROI",
           valueKind: "meanHu",
           requiredOrientation: "ANY",
