@@ -6,6 +6,7 @@ export type StoredReference = {
   unit: string;
   acceptedTolerance?: number;
   acceptedLocationToleranceMm?: number;
+  referenceCompositeDataUrl?: string;
   pointsWorld?: number[][];
   viewportOrientation?: "AXIAL" | "SAGITTAL" | "CORONAL" | "UNKNOWN";
   viewportId?: string;
@@ -13,6 +14,14 @@ export type StoredReference = {
     viewportId: string;
     origin: number[] | null;
     normal: number[] | null;
+  }[];
+  viewportCameras?: {
+    viewportId: string;
+    focalPoint: number[] | null;
+    position: number[] | null;
+    viewPlaneNormal: number[] | null;
+    viewUp: number[] | null;
+    parallelScale?: number | null;
   }[];
 };
 
@@ -75,6 +84,7 @@ export type ReferenceEntry = {
   unit: string;
   acceptedTolerance?: number;
   acceptedLocationToleranceMm?: number;
+  referenceCompositeDataUrl?: string;
   pointsWorld?: number[][];
   viewportOrientation?: string;
   viewportId?: string;
@@ -82,5 +92,13 @@ export type ReferenceEntry = {
     viewportId: string;
     origin: number[] | null;
     normal: number[] | null;
+  }[];
+  viewportCameras?: {
+    viewportId: string;
+    focalPoint: number[] | null;
+    position: number[] | null;
+    viewPlaneNormal: number[] | null;
+    viewUp: number[] | null;
+    parallelScale?: number | null;
   }[];
 };

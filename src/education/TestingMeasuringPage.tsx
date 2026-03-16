@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getRenderingEngine } from "@cornerstonejs/core";
 import * as csTools from "@cornerstonejs/tools";
-import { jsPDF } from "jspdf";
 
 import { activateTool } from "../viewer/DCMviewer/ToolService";
 import {
@@ -24,8 +22,9 @@ import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measu
 import type { MeasurementCandidate } from "./testing/measuring/measuringCandidate";
 import MeasuringHintPanel from "./testing/measuring/MeasuringHintPanel";
 import MeasuringResultPanel from "./testing/measuring/MeasuringResultPanel";
-import { formatPoint, normalDiffDeg, originDiffMm, readMprPlanes } from "./testing/measuring/mpr";
-import { useMeasuringSession, type StepResult } from "./testing/measuring/useMeasuringSession";
+import { readMprPlanes, readViewportCameras } from "./testing/measuring/mpr";
+import { useMeasuringSession, type MeasuringSubmittedCandidate, type StepResult } from "./testing/measuring/useMeasuringSession";
+import { useMeasuringViewerReport } from "./testing/measuring/useMeasuringViewerReport";
 import { useAuth } from "../auth/AuthContext";
 import { useAttemptReporter } from "./testing/useAttemptReporter";
 
@@ -103,179 +102,9 @@ export default function TestingMeasuringPage() {
   const getMprPlanes = useCallback(() => {
     return readMprPlanes(renderingEngineId, toolset.viewports as any);
   }, [renderingEngineId, toolset.viewports]);
-
-  const captureViewportCanvas = (viewportId: string) => {
-    try {
-      const engine = getRenderingEngine(renderingEngineId ?? toolset.renderingEngineId);
-      if (!engine) return null;
-      const vp: any = engine.getViewport(viewportId);
-      if (!vp) return null;
-      const baseCanvas: HTMLCanvasElement | null =
-        vp?.canvas ?? vp?.getCanvas?.() ?? vp?.element?.querySelector?.("canvas") ?? null;
-      if (!baseCanvas) return null;
-
-      const canvas = document.createElement("canvas");
-      canvas.width = baseCanvas.width;
-      canvas.height = baseCanvas.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      ctx.drawImage(baseCanvas, 0, 0);
-      return { canvas, viewport: vp as any };
-    } catch {
-      return null;
-    }
-  };
-
-  const drawOverlay = (
-    ctx: CanvasRenderingContext2D,
-    viewport: any,
-    pointsWorld: number[][] | undefined,
-    color: string
-  ) => {
-    if (!pointsWorld?.length || !viewport?.worldToCanvas) return;
-    const pointsCanvas = pointsWorld
-      .map((p) => viewport.worldToCanvas(p))
-      .filter((p: any) => Array.isArray(p) && p.length >= 2);
-    if (pointsCanvas.length < 2) return;
-
-    ctx.save();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(pointsCanvas[0][0], pointsCanvas[0][1]);
-    for (let i = 1; i < pointsCanvas.length; i += 1) {
-      ctx.lineTo(pointsCanvas[i][0], pointsCanvas[i][1]);
-    }
-    if (pointsCanvas.length > 2) ctx.closePath();
-    ctx.stroke();
-
-    for (const p of pointsCanvas) {
-      ctx.beginPath();
-      ctx.arc(p[0], p[1], 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-
-  const exportResultsPdf = () => {
-    const ref = refForActive;
-    const cand = submittedCandidate;
-    if (!ref || !cand) return;
-
-    const diff =
-      typeof ref.value === "number" && typeof cand.value === "number"
-        ? Math.abs(ref.value - cand.value)
-        : null;
-
-    const doc = new jsPDF({ unit: "pt", format: "a4" });
-    let y = 48;
-    const left = 40;
-    const pageHeight = doc.internal.pageSize.getHeight();
-
-    const ensureSpace = (needed: number) => {
-      if (y + needed <= pageHeight - 48) return;
-      doc.addPage();
-      y = 48;
-    };
-    const line = (label: string, value: string) => {
-      ensureSpace(14);
-      doc.text(`${label}:`, left, y);
-      doc.text(value, left + 120, y);
-      y += 12;
-    };
-
-    doc.setFontSize(16);
-    doc.text("Measuring Test Result", left, y);
-    y += 18;
-    doc.setFontSize(10);
-
-    line("Test", MEASURING_TEST.testId);
-    line("Case", activeCase.caseId);
-    line("Task", `${activeTask.taskId} - ${activeTask.title}`);
-    line("Result", stepResult.passed ? "OK" : "FAIL");
-    if (stepResult.message) line("Message", stepResult.message);
-
-    y += 6;
-    line("Tool", cand.toolKey ?? "n/a");
-    line("Value", `${cand.value?.toFixed?.(2) ?? "n/a"} ${cand.unit ?? ""}`);
-    line("Reference", `${ref.value?.toFixed?.(2) ?? "n/a"} ${ref.unit ?? ""}`);
-    line(
-      "Diff",
-      diff !== null ? `${diff.toFixed(2)} ${cand.unit ?? ""} (tol ${activeTask.tolerance} ${activeTask.unit})` : "n/a"
-    );
-    line("Viewport", cand.viewportId ?? ref.viewportId ?? "n/a");
-
-    const refMpr = ref.mprPlanes ?? [];
-    const candMpr = (cand as any)?.mprPlanes ?? [];
-    if (refMpr.length || candMpr.length) {
-      y += 8;
-      ensureSpace(20);
-      doc.setFontSize(12);
-      doc.text("MPR planes", left, y);
-      y += 14;
-      doc.setFontSize(10);
-
-      const planeMap = (arr: any[]) => {
-        const map = new Map<string, { origin: number[] | null; normal: number[] | null }>();
-        arr.forEach((p) => map.set(p.viewportId, { origin: p.origin, normal: p.normal }));
-        return map;
-      };
-
-      const refMap = planeMap(refMpr as any[]);
-      const candMap = planeMap(candMpr as any[]);
-      const ids = ["CT_AXIAL", "CT_SAGITTAL", "CT_CORONAL"];
-      for (const id of ids) {
-        const r = refMap.get(id);
-        const c = candMap.get(id);
-        const oDiff = originDiffMm(r?.origin ?? null, c?.origin ?? null);
-        const nDiff = normalDiffDeg(r?.normal ?? null, c?.normal ?? null);
-        line(`${id} origin`, formatPoint(c?.origin ?? null));
-        line(`${id} normal`, formatPoint(c?.normal ?? null));
-        line(
-          `${id} diff`,
-          `${oDiff !== null ? oDiff.toFixed(2) + " mm" : "n/a"}, ${nDiff !== null ? nDiff.toFixed(2) + "°" : "n/a"}`
-        );
-      }
-    }
-
-    const viewportId =
-      cand.viewportId ??
-      ref.viewportId ??
-      (toolset.viewports.find((vp: any) => vp.id !== "VOLUME_3D")?.id ?? "CT_AXIAL");
-
-    const capture = viewportId ? captureViewportCanvas(viewportId) : null;
-    if (capture?.canvas && capture.viewport) {
-      const ctx = capture.canvas.getContext("2d");
-      if (ctx) {
-        drawOverlay(ctx, capture.viewport, cand.pointsWorld, "rgb(16, 185, 129)");
-        drawOverlay(ctx, capture.viewport, ref.pointsWorld, "rgb(245, 158, 11)");
-      }
-
-      const dataUrl = capture.canvas.toDataURL("image/png");
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const maxWidth = pageWidth - left * 2;
-      const img = new Image();
-
-      img.onload = () => {
-        const ratio = img.width / img.height || 1;
-        const imgWidth = Math.min(maxWidth, img.width);
-        const imgHeight = imgWidth / ratio;
-        ensureSpace(imgHeight + 10);
-        doc.addImage(dataUrl, "PNG", left, y, imgWidth, imgHeight);
-        doc.save(`measuring_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-      };
-
-      img.onerror = () => {
-        doc.save(`measuring_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-      };
-
-      img.src = dataUrl;
-      return;
-    }
-
-    doc.save(`measuring_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-  };
+  const getViewportCameras = useCallback(() => {
+    return readViewportCameras(renderingEngineId, toolset.viewports as any);
+  }, [renderingEngineId, toolset.viewports]);
 
   const {
     candidate,
@@ -299,7 +128,43 @@ export default function TestingMeasuringPage() {
     onError: setError,
     onOpenResult: () => openResultRef.current(),
     getMprPlanes,
+    getViewportCameras,
   });
+
+  const viewerReport = useMeasuringViewerReport({
+    fallbackRenderingEngineId: toolset.renderingEngineId,
+    viewports: toolset.viewports as unknown[],
+    toolGroupId: MEASURING_VOLUME_TOOLGROUP.toolGroupId,
+    testId: MEASURING_TEST.testId,
+    activeCaseId: activeCase.caseId,
+    activeCaseTitle: activeCase.title,
+    activeTaskId: activeTask.taskId,
+    activeTaskTitle: activeTask.title,
+    activeTaskUnit: activeTask.unit,
+    activeTaskTolerance: effectiveTolerance,
+    stepResult,
+    refForActive,
+    submittedCandidate: submittedCandidate as MeasuringSubmittedCandidate | null,
+    effectiveLocationToleranceMm,
+  });
+
+  const {
+    activeViewportId,
+    animationDurationMs,
+    applyReferencePlanes,
+    clearResultScreenshots,
+    exportResultsPdf,
+    handleSaveReference,
+    handleSubmit,
+    isReferencePreviewAnimating,
+    isShowingReferencePreview,
+    resetPreviewState,
+    resetReportState,
+    resultScreenshots,
+    setActiveViewportId: setViewerReportActiveViewportId,
+    setAnimationDurationMs,
+    setRenderingEngineId: setViewerReportRenderingEngineId,
+  } = viewerReport;
 
   const { isSubmitting, submitError } = useAttemptReporter({
     testId: MEASURING_TEST.testId,
@@ -328,6 +193,7 @@ export default function TestingMeasuringPage() {
     setSeriesList([]);
     setSelectedSeries(null);
     setTaskStarted(false);
+    resetReportState();
     setCandidate(null);
     setSubmittedCandidate(null);
     setHasAnnotations(false);
@@ -343,6 +209,7 @@ export default function TestingMeasuringPage() {
       setImageIds([]);
       setSeriesList([]);
       setSelectedSeries(null);
+      resetPreviewState();
       return;
     }
 
@@ -356,10 +223,11 @@ export default function TestingMeasuringPage() {
     else setImageIds(dataset.imageIds);
 
     setTaskStarted(false);
+    resetPreviewState();
     setCandidate(null);
     setSubmittedCandidate(null);
     setHasAnnotations(false);
-  }, [dataset.imageIds]);
+  }, [dataset.imageIds, resetPreviewState, setCandidate, setHasAnnotations, setSubmittedCandidate]);
 
 
   const loadCaseDataset = async () => {
@@ -384,6 +252,7 @@ export default function TestingMeasuringPage() {
     if (s) setImageIds(sortSeriesImageIds(s));
     else setImageIds([]);
 
+    resetReportState();
     setCandidate(null);
     setTaskStarted(false);
     setSubmittedCandidate(null);
@@ -438,6 +307,7 @@ export default function TestingMeasuringPage() {
 
   const resetCurrentTaskState = () => {
     setTaskStarted(false);
+    resetReportState();
     setCandidate(null);
     setSubmittedCandidate(null);
     setError(null);
@@ -512,6 +382,8 @@ export default function TestingMeasuringPage() {
 
   const startTask = () => {
     setTaskStarted(true);
+    clearResultScreenshots();
+    resetPreviewState();
     setCandidate(null);
     setError(null);
     setResults((prev) => ({
@@ -576,7 +448,16 @@ export default function TestingMeasuringPage() {
           activeTask={activeTask}
           refForActive={refForActive}
           resultCandidate={resultCandidate}
-          onExportPdf={exportResultsPdf}
+          activeViewportId={activeViewportId}
+          resultScreenshots={resultScreenshots ?? undefined}
+          isShowingReferencePreview={isShowingReferencePreview}
+          isReferencePreviewAnimating={isReferencePreviewAnimating}
+          onApplyReference={() => {
+            void applyReferencePlanes();
+          }}
+          onExportPdf={() => {
+            void exportResultsPdf();
+          }}
         />
       );
     },
@@ -585,6 +466,17 @@ export default function TestingMeasuringPage() {
   useEffect(() => {
     openResultRef.current = () => help.openHelp("result");
   }, [help]);
+
+  const handleViewportInfo = useCallback((info: { renderingEngineId?: string }) => {
+    if (info.renderingEngineId) {
+      setRenderingEngineId(info.renderingEngineId);
+      setViewerReportRenderingEngineId(info.renderingEngineId);
+    }
+  }, [setViewerReportRenderingEngineId]);
+
+  const handleViewportActivated = useCallback((viewportId?: string) => {
+    setViewerReportActiveViewportId(viewportId);
+  }, [setViewerReportActiveViewportId]);
 
   const alertNode = uiError ? (
     <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{uiError}</div>
@@ -670,12 +562,11 @@ export default function TestingMeasuringPage() {
                   <button
                     className={testingBtnClassName}
                     onClick={() =>
-                      saveRef({
+                      void handleSaveReference(
+                        saveRef,
                         acceptedTolerance,
-                        acceptedLocationToleranceMm: activeTask.locationToleranceMm
-                          ? acceptedLocationToleranceMm
-                          : undefined,
-                      })
+                        activeTask.locationToleranceMm ? acceptedLocationToleranceMm : undefined
+                      )
                     }
                     disabled={!candidate || isLoading}
                   >
@@ -842,9 +733,43 @@ export default function TestingMeasuringPage() {
           }
           footerActions={
             <>
+              {stepResult.status === "submitted" && refForActive ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    className={testingBtnClassName + " justify-center"}
+                    onClick={() => {
+                      void applyReferencePlanes();
+                    }}
+                    disabled={isReferencePreviewAnimating || isLoading}
+                  >
+                    {isReferencePreviewAnimating
+                      ? "Animating..."
+                      : isShowingReferencePreview
+                        ? "Restore"
+                        : "Animation"}
+                  </button>
+
+                  <select
+                    className={field}
+                    value={animationDurationMs}
+                    onChange={(e) => setAnimationDurationMs(Number(e.target.value) || 40000)}
+                    disabled={isReferencePreviewAnimating || isLoading}
+                    aria-label="Animation duration in milliseconds"
+                  >
+                    {[4000, 6000, 8000, 10000, 15000, 20000, 30000, 40000, 50000].map((duration) => (
+                      <option key={duration} value={duration}>
+                        {duration} ms
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
               <button
                 className={testingBtnClassName}
-                onClick={submit}
+                onClick={() => {
+                  void handleSubmit(submit);
+                }}
                 disabled={!taskStarted || stepResult.status === "submitted" || isLoading || isSubmitting}
               >
                 Submit
@@ -872,9 +797,8 @@ export default function TestingMeasuringPage() {
               interactionLocked={!taskStarted}
               lockMessage="Start the task to enable viewer interaction."
               resetSignal={viewerResetSignal}
-              onViewportInfo={(info) => {
-                if (info.renderingEngineId) setRenderingEngineId(info.renderingEngineId);
-              }}
+              onViewportInfo={handleViewportInfo}
+              onViewportActivated={handleViewportActivated}
               onMeasurementChange={onMeasurementChange}
             />
           </div>

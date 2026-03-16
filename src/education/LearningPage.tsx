@@ -104,8 +104,14 @@ function clampInt(v: number, min: number, max: number) {
 }
 
 function resolveAssetUrl(path: string) {
-  return new URL(`/${path}`, window.location.origin).toString();
+  const base = import.meta.env.BASE_URL || "/";
+  const baseUrl = new URL(base, window.location.origin);
+  const normalized = path.startsWith("/") ? path.slice(1) : path;
+  return new URL(normalized, baseUrl).toString();
 }
+
+const DEMO_CT_PATH = "learning/case01/ct.nii.gz";
+const DEMO_SEG_PATH = "learning/case01/seg_multilabel.nii.gz";
 
 export default function EducationLearningPage() {
   const [imageIds, setImageIds] = useState<string[]>([]);
@@ -133,10 +139,12 @@ export default function EducationLearningPage() {
   const activeViewportElRef = useRef<HTMLDivElement | null>(null);
   const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
 
-  const canMpr = selectedSeries?.seriesKind === "VOLUME_CANDIDATE";
+  const isNiftiCt = imageIds.some((id) => id.startsWith("nifti:"));
+  const canMpr = selectedSeries?.seriesKind === "VOLUME_CANDIDATE" || isNiftiCt;
 
   const toolset = useLearningToolset();
   const viewports = toolset.viewports as any[];
+  const hasSegmentation = segImageIds.length > 0 || segMaskFiles.length > 0;
 
   const filteredLabelOptions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -154,11 +162,11 @@ export default function EducationLearningPage() {
     setError(null);
     setIsLoadingCt(true);
     try {
-      const url = resolveAssetUrl("education/learning/ct.zip");
+      const url = resolveAssetUrl(DEMO_CT_PATH);
       const res = await fetch(url);
       if (!res.ok) throw new Error(`Nepodarilo sa načítať CT demo (${res.status}).`);
       const blob = await res.blob();
-      const file = new File([blob], "ct.zip", { type: "application/zip" });
+      const file = new File([blob], "ct.nii.gz", { type: "application/gzip" });
 
       const ids = await handleFileUpload(file);
       if (!ids?.length) throw new Error("CT demo je prázdne alebo sa nedalo spracovať.");
@@ -182,11 +190,11 @@ export default function EducationLearningPage() {
     setError(null);
     setIsLoadingSeg(true);
     try {
-      const url = resolveAssetUrl("education/learning/totalseg.nii.gz");
+      const url = resolveAssetUrl(DEMO_SEG_PATH);
       const res = await fetch(url);
       if (!res.ok) throw new Error(`Nepodarilo sa načítať TotalSegmentator demo (${res.status}).`);
       const blob = await res.blob();
-      const file = new File([blob], "totalseg.nii.gz", { type: "application/gzip" });
+      const file = new File([blob], "seg_multilabel.nii.gz", { type: "application/gzip" });
 
       const ids = await handleFileUpload(file);
       if (!ids?.length) throw new Error("Segmentation demo je prázdne alebo sa nedalo spracovať.");
@@ -718,10 +726,10 @@ export default function EducationLearningPage() {
               Načítať CT demo
             </button>
             <label className={btn}>
-              Nahrať CT (.zip)
+              Nahrať CT (.zip/.dcm/.nii/.nii.gz)
               <input
                 type="file"
-                accept=".zip,.dcm,application/zip"
+                accept=".zip,.dcm,.nii,.nii.gz,application/zip,application/gzip,application/octet-stream"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -729,6 +737,10 @@ export default function EducationLearningPage() {
                 }}
               />
             </label>
+          </div>
+
+          <div className="mt-1 text-xs text-zinc-400">
+            Zabudované validné demo: <span className="font-mono">public/learning/case01/ct.nii.gz</span>
           </div>
 
           {seriesList.length > 1 ? (
@@ -818,7 +830,7 @@ export default function EducationLearningPage() {
             placeholder="Hľadaj (napr. liver, heart, 51)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            disabled={!segImageIds.length}
+            disabled={!hasSegmentation}
           />
 
           <div className="max-h-[42vh] overflow-auto rounded-xl border border-white/10 bg-black/10">
@@ -833,7 +845,7 @@ export default function EducationLearningPage() {
                     (active ? "bg-white/[0.10]" : "hover:bg-white/[0.06]")
                   }
                   onClick={() => setSelectedLabel(o.id)}
-                  disabled={!segImageIds.length}
+                  disabled={!hasSegmentation}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-zinc-100">{o.name}</div>
@@ -846,6 +858,10 @@ export default function EducationLearningPage() {
 
           <div className="text-xs text-zinc-400">
             Aktívne: {selectedLabelName ?? "nič"}
+          </div>
+
+          <div className="text-xs text-zinc-400">
+            Zabudované validné demo: <span className="font-mono">public/learning/case01/seg_multilabel.nii.gz</span>
           </div>
         </div>
       </div>

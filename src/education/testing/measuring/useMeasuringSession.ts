@@ -6,6 +6,7 @@ import type { MeasuringTestDefinition } from "../../measuringTest/measuringTestC
 import type { ReferenceMap } from "../../measuringTest/measuringTestStorage";
 import { evaluateMeasuringCandidate } from "./measuringEvaluation";
 import { loadReferences, saveReference } from "../../measuringTest/measuringTestStorage";
+import type { ViewportCameraState } from "./mpr";
 
 export type StepStatus = "todo" | "inProgress" | "submitted";
 
@@ -20,6 +21,11 @@ export type StepResult = {
 
 type MprPlane = { viewportId: string; origin: number[] | null; normal: number[] | null };
 
+export type MeasuringSubmittedCandidate = MeasurementCandidate & {
+  mprPlanes?: MprPlane[];
+  viewportCameras?: ViewportCameraState[];
+};
+
 export function useMeasuringSession(params: {
   test: MeasuringTestDefinition;
   activeCaseId: string;
@@ -32,6 +38,7 @@ export function useMeasuringSession(params: {
   onError: (msg: string | null) => void;
   onOpenResult: () => void;
   getMprPlanes: () => MprPlane[] | undefined;
+  getViewportCameras?: () => ViewportCameraState[] | undefined;
 }) {
   const {
     test,
@@ -45,15 +52,17 @@ export function useMeasuringSession(params: {
     onError,
     onOpenResult,
     getMprPlanes,
+    getViewportCameras,
   } = params;
 
   const [candidate, setCandidate] = useState<MeasurementCandidate | null>(null);
-  const [submittedCandidate, setSubmittedCandidate] = useState<MeasurementCandidate | null>(null);
+  const [submittedCandidate, setSubmittedCandidate] = useState<MeasuringSubmittedCandidate | null>(null);
   const [hasAnnotations, setHasAnnotations] = useState(false);
 
   const saveRef = (acceptedDeviation?: {
     acceptedTolerance?: number;
     acceptedLocationToleranceMm?: number;
+    referenceCompositeDataUrl?: string;
   }) => {
     if (!candidate) {
       onError("Create a measurement before saving a reference.");
@@ -74,10 +83,12 @@ export function useMeasuringSession(params: {
         typeof acceptedDeviation?.acceptedLocationToleranceMm === "number"
           ? acceptedDeviation.acceptedLocationToleranceMm
           : activeTask.locationToleranceMm,
+      referenceCompositeDataUrl: acceptedDeviation?.referenceCompositeDataUrl,
       pointsWorld: candidate.pointsWorld,
       viewportOrientation: candidate.viewportOrientation,
       viewportId: candidate.viewportId,
       mprPlanes,
+      viewportCameras: getViewportCameras?.(),
     });
     setRefs(loadReferences(test));
     onError(null);
@@ -100,7 +111,8 @@ export function useMeasuringSession(params: {
     });
 
     const mprPlanes = getMprPlanes();
-    setSubmittedCandidate({ ...(candidate as any), mprPlanes });
+  const viewportCameras = getViewportCameras?.();
+  setSubmittedCandidate({ ...(candidate as any), mprPlanes, viewportCameras });
 
     setResults((prev) => {
       const prevStep = prev[stepKey] ?? { status: "todo", tries: 0 };

@@ -36,8 +36,8 @@ export default function AboutPage() {
               </div>
 
               <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-                Edukačná webová aplikácia pre prácu s medicínskymi obrazmi. Zameraná na základné
-                koncepty interpretácie. Navigácia je rozdelená na Viewer a Education.
+                Educational web application for working with medical images. Focused on fundamental
+                interpretation concepts. Navigation is divided between Viewer and Education.
               </p>
 
               <div className="mt-4 flex flex-wrap gap-2">
@@ -48,7 +48,7 @@ export default function AboutPage() {
                   zoom, pan, windowing
                 </span>
                 <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-200">
-                  edukácia krok po kroku
+                  step-by-step education
                 </span>
               </div>
             </div>
@@ -61,11 +61,11 @@ export default function AboutPage() {
               <div className="relative p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-zinc-50">Čo tu nájdeš</div>
-                    <p className="mt-1 text-sm text-zinc-400">Rýchly prehľad funkcií aplikácie.</p>
+                    <div className="text-sm font-semibold text-zinc-50">What you'll find</div>
+                    <p className="mt-1 text-sm text-zinc-400">Quick overview of app features.</p>
                   </div>
                   <div className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300">
-                    Obsah
+                    Features
                   </div>
                 </div>
 
@@ -76,11 +76,11 @@ export default function AboutPage() {
                   </li>
                   <li className="flex gap-2">
                     <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-500" />
-                    <span>Výber série a základné ovládanie zobrazenia</span>
+                    <span>Series selection and basic viewer controls</span>
                   </li>
                   <li className="flex gap-2">
                     <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-500" />
-                    <span>Vzdelávacie sekcie (Learning, Testing)</span>
+                    <span>Educational sections (Learning, Testing)</span>
                   </li>
                 </ul>
               </div>
@@ -91,8 +91,8 @@ export default function AboutPage() {
               <div className="relative p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-zinc-50">Poznámka</div>
-                    <p className="mt-1 text-sm text-zinc-400">Bezpečné použitie a kontext.</p>
+                    <div className="text-sm font-semibold text-zinc-50">Note</div>
+                    <p className="mt-1 text-sm text-zinc-400">Safe usage and context.</p>
                   </div>
                   <div className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300">
                     Info
@@ -100,8 +100,8 @@ export default function AboutPage() {
                 </div>
 
                 <p className="mt-4 text-sm leading-relaxed text-zinc-300">
-                  Aplikácia je určená na edukačné účely. Nenahrádza klinické vyhodnotenie ani
-                  certifikované medicínske nástroje.
+                  The application is designed for educational purposes. It does not replace clinical
+                  assessment or certified medical tools.
                 </p>
               </div>
             </div>
@@ -113,8 +113,8 @@ export default function AboutPage() {
             <div className="relative p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-sm font-semibold text-zinc-50">Technológie</div>
-                  <p className="mt-1 text-sm text-zinc-400">Prehľad stacku, na ktorom je appka postavená.</p>
+                  <div className="text-sm font-semibold text-zinc-50">Technologies</div>
+                  <p className="mt-1 text-sm text-zinc-400">Overview of the stack this app is built on.</p>
                 </div>
 
                 <div className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300">
@@ -144,29 +144,29 @@ export default function AboutPage() {
                 <div className="flex gap-2">
                   <span className="mt-0.5 h-1.5 w-1.5 rounded-full bg-zinc-500" />
                   <p>
-                    <span className="font-medium text-zinc-100">Frontend:</span> React + TypeScript + Vite pre rýchly vývoj a stabilný build.
+                    <span className="font-medium text-zinc-100">Frontend:</span> React + TypeScript + Vite for fast development and stable builds.
                   </p>
                 </div>
 
                 <div className="flex gap-2">
                   <span className="mt-0.5 h-1.5 w-1.5 rounded-full bg-zinc-500" />
                   <p>
-                    <span className="font-medium text-zinc-100">UI:</span> Tailwind CSS pre jednotný dizajn a opakovateľné komponenty.
+                    <span className="font-medium text-zinc-100">UI:</span> Tailwind CSS for consistent design and reusable components.
                   </p>
                 </div>
 
                 <div className="flex gap-2">
                   <span className="mt-0.5 h-1.5 w-1.5 rounded-full bg-zinc-500" />
                   <p>
-                    <span className="font-medium text-zinc-100">DICOM rendering:</span> CornerstoneJS na obraz, zoom, pan, a windowing.
+                    <span className="font-medium text-zinc-100">DICOM rendering:</span> CornerstoneJS for image display, zoom, pan, and windowing.
                   </p>
                 </div>
               </div>
 
               <div className="mt-4 rounded-md border border-zinc-800 bg-zinc-950/50 p-3">
-                <div className="text-xs font-semibold text-zinc-200">Mini tip (prakticky)</div>
+                <div className="text-xs font-semibold text-zinc-200">Quick Tip (Practical)</div>
                 <p className="mt-1 text-xs text-zinc-400">
-                  Keď UI vyzerá jak čisté HTML, Tailwind ti nebeží. Skús test s elementom s className{" "}
+                  If the UI looks like plain HTML, Tailwind isn't running. Try testing with an element with className{" "}
                   <span className="font-mono text-zinc-300">bg-red-500</span>.
                 </p>
               </div>
