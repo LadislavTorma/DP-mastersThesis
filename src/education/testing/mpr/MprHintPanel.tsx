@@ -37,10 +37,7 @@ export default function MprHintPanel({
       <div className={helpSectionClass + " grid gap-2"}>
         <div className="font-semibold text-zinc-100">Assignment</div>
         <div className="text-sm text-zinc-200 leading-relaxed">
-          Adjust the MPR lines so all three planes intersect at the same anatomical point.
-        </div>
-        <div className="text-sm text-zinc-300 leading-relaxed">
-          The goal is not segmentation, but correct plane intersection and orientation.
+          {activeTask.hint}
         </div>
       </div>
 

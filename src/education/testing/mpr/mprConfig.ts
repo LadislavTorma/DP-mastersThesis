@@ -32,7 +32,7 @@ export const MPR_TEST: MprTestDefinition = {
         {
           taskId: "t1",
           title: "Set MPR planes (Step 1)",
-          hint: "Adjust the MPR lines so the planes match the reference.",
+          hint: "Set the coronal plane so it passes through the center of the spine. Please check all planes to make sure it is correct.",
           requiredOrientation: "ANY",
           mprOriginToleranceMm: 1,
           mprNormalToleranceDeg: 1,
@@ -47,7 +47,7 @@ export const MPR_TEST: MprTestDefinition = {
         {
           taskId: "t2",
           title: "Set MPR planes (Step 2)",
-          hint: "Set the MPR axes so they match the reference.",
+          hint: "Set the MPR axes so they are going throught the sternum.",
           requiredOrientation: "ANY",
           mprOriginToleranceMm: 1,
           mprNormalToleranceDeg: 1,

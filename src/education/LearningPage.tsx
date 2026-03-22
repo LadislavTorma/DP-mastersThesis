@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import * as nifti from "nifti-reader-js";
 import { extractImagesFromZip, handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { getRenderingEngine, volumeLoader } from "@cornerstonejs/core";
-import { createNiftiImageIdsAndCacheMetadata } from "@cornerstonejs/nifti-volume-loader";
 import { segmentation, Enums as csToolsEnums } from "@cornerstonejs/tools";
 import {
   buildSeriesIndex,
@@ -12,7 +12,12 @@ import {
 import { TOTALSEG_LABEL_OPTIONS, TOTALSEG_LABELS } from "./totalsegLabels";
 import LearningToolbar from "./LearningToolbar";
 import TestingViewer from "./testing/core/TestingViewer";
-import { LEARNING_VOLUME_ID, LEARNING_VOLUME_TOOLGROUP, useLearningToolset } from "./testing/learning/LearningToolset";
+import {
+  LEARNING_NIFTI_VOLUME_ID,
+  LEARNING_VOLUME_ID,
+  LEARNING_VOLUME_TOOLGROUP,
+  useLearningToolset,
+} from "./testing/learning/LearningToolset";
 
 // Plná Totalseg segmentation ako volume načítaná z NIfTI.
 const SEG_FULL_VOLUME_ID = "nifti:totalsegFull";
@@ -37,7 +42,8 @@ const field =
 type LabelPickMode = "single" | "all";
 
 function normalizeLabelKey(value: string) {
-  return value
+  const fileName = value.split(/[\\/]/).pop() ?? value;
+  return fileName
     .toLowerCase()
     .replace(/\.nii(\.gz)?$/, "")
     .replace(/[^a-z0-9]+/g, "_")
@@ -103,6 +109,85 @@ function clampInt(v: number, min: number, max: number) {
   return Math.max(min, Math.min(max, Math.trunc(v)));
 }
 
+async function inspectSegmentationData(data: ArrayLike<number>) {
+  let hasNonZero = false;
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  const chunk = 1_000_000;
+
+  for (let i = 0; i < data.length; i += chunk) {
+    const end = Math.min(data.length, i + chunk);
+    for (let j = i; j < end; j++) {
+      const value = Number(data[j] ?? 0);
+      if (value !== 0) {
+        hasNonZero = true;
+      }
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  return { hasNonZero, min, max };
+}
+
+function createTypedArrayForNifti(
+  header: nifti.NIFTI1 | nifti.NIFTI2,
+  imageBuffer: ArrayBuffer
+): ArrayLike<number> {
+  switch (header.datatypeCode) {
+    case nifti.NIFTI1.TYPE_UINT8:
+      return new Uint8Array(imageBuffer);
+    case nifti.NIFTI1.TYPE_INT8:
+      return new Int8Array(imageBuffer);
+    case nifti.NIFTI1.TYPE_UINT16:
+      return new Uint16Array(imageBuffer);
+    case nifti.NIFTI1.TYPE_INT16:
+      return new Int16Array(imageBuffer);
+    case nifti.NIFTI1.TYPE_UINT32:
+      return new Uint32Array(imageBuffer);
+    case nifti.NIFTI1.TYPE_INT32:
+      return new Int32Array(imageBuffer);
+    case nifti.NIFTI1.TYPE_FLOAT32:
+      return new Float32Array(imageBuffer);
+    case nifti.NIFTI1.TYPE_FLOAT64:
+      return new Float64Array(imageBuffer);
+    default:
+      throw new Error(`Unsupported NIfTI datatype for segmentation: ${header.datatypeCode}`);
+  }
+}
+
+async function readNiftiMaskData(file: File): Promise<{
+  dims: [number, number, number];
+  values: ArrayLike<number>;
+}> {
+  let data = await file.arrayBuffer();
+  if (nifti.isCompressed(data)) {
+    data = nifti.decompress(data) as ArrayBuffer;
+  }
+
+  if (!nifti.isNIFTI(data)) {
+    throw new Error(`Invalid NIfTI mask file: ${file.name}`);
+  }
+
+  const header = nifti.readHeader(data);
+  if (!header) {
+    throw new Error(`NIfTI header could not be read: ${file.name}`);
+  }
+
+  const image = nifti.readImage(header, data);
+  const dims: [number, number, number] = [
+    Number(header.dims[1] ?? 0),
+    Number(header.dims[2] ?? 0),
+    Number(header.dims[3] ?? 0),
+  ];
+
+  return {
+    dims,
+    values: createTypedArrayForNifti(header, image),
+  };
+}
+
 function resolveAssetUrl(path: string) {
   const base = import.meta.env.BASE_URL || "/";
   const baseUrl = new URL(base, window.location.origin);
@@ -140,9 +225,10 @@ export default function EducationLearningPage() {
   const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
 
   const isNiftiCt = imageIds.some((id) => id.startsWith("nifti:"));
+  const currentCtVolumeId = isNiftiCt ? LEARNING_NIFTI_VOLUME_ID : LEARNING_VOLUME_ID;
   const canMpr = selectedSeries?.seriesKind === "VOLUME_CANDIDATE" || isNiftiCt;
 
-  const toolset = useLearningToolset();
+  const toolset = useLearningToolset(currentCtVolumeId);
   const viewports = toolset.viewports as any[];
   const hasSegmentation = segImageIds.length > 0 || segMaskFiles.length > 0;
 
@@ -282,6 +368,52 @@ export default function EducationLearningPage() {
     }
   };
 
+  const onSegFilesUpload = async (files: File[]) => {
+    if (!files.length) return;
+
+    if (files.length === 1) {
+      await onSegUpload(files[0]);
+      return;
+    }
+
+    setError(null);
+    setIsLoadingSeg(true);
+    try {
+      const niftiFiles = files.filter((file) => {
+        const lowerName = file.name.toLowerCase();
+        return lowerName.endsWith(".nii") || lowerName.endsWith(".nii.gz");
+      });
+
+      if (!niftiFiles.length) {
+        throw new Error("No .nii or .nii.gz segmentation files were selected.");
+      }
+
+      const namedMaskFiles = niftiFiles.filter((file) =>
+        TOTALSEG_NAME_TO_ID.has(normalizeLabelKey(file.name))
+      );
+
+      if (namedMaskFiles.length !== niftiFiles.length) {
+        const unknownNames = niftiFiles
+          .filter((file) => !TOTALSEG_NAME_TO_ID.has(normalizeLabelKey(file.name)))
+          .slice(0, 4)
+          .map((file) => file.name)
+          .join(", ");
+        throw new Error(
+          `Some segmentation files could not be matched to TotalSegmentator labels: ${unknownNames}`
+        );
+      }
+
+      setSegImageIds([]);
+      setSegMaskFiles(namedMaskFiles);
+      setPickMode("single");
+      setSelectedLabel(TOTALSEG_NAME_TO_ID.get(normalizeLabelKey(namedMaskFiles[0].name)) ?? null);
+    } catch (e: any) {
+      setError(e?.message ?? "Failed to upload segmentation files.");
+    } finally {
+      setIsLoadingSeg(false);
+    }
+  };
+
   // Keď zmeníš sériu, uprac state a segmentation.
   useEffect(() => {
     setSelectedLabel(null);
@@ -327,29 +459,33 @@ export default function EducationLearningPage() {
     const init = async () => {
       cleanupPrev();
       if (cancelled) return;
+      let mergedMaskHasData = false;
 
       // Base CT volume.
-      const baseVolume = await volumeLoader.createAndCacheVolume(LEARNING_VOLUME_ID, { imageIds });
+      const baseVolume = await volumeLoader.createAndCacheVolume(currentCtVolumeId, { imageIds });
       await baseVolume.load();
       const baseDims = getDimensions(baseVolume);
 
       if (segMaskFiles.length) {
         const fullLabelmap = await volumeLoader.createAndCacheDerivedLabelmapVolume(
-          LEARNING_VOLUME_ID,
+          currentCtVolumeId,
           { volumeId: SEG_FULL_LABELMAP_VOLUME_ID }
         );
         await fullLabelmap.load?.();
-        const fullData = getScalarData(fullLabelmap);
         const fullDims = getDimensions(fullLabelmap);
-        if (!fullData || !fullDims) {
+        if (!fullDims) {
           throw new Error("Nepodarilo sa nacitat labelmap data pre masky.");
         }
 
-        fullData.fill(0);
+        // Write to a local buffer; commit with setCompleteScalarDataArray at the end.
+        // getCompleteScalarDataArray() returns a copy each call, so direct writes don't persist.
+        const totalN = fullDims[0] * fullDims[1] * fullDims[2];
+        const mergedBuffer = new Uint8Array(totalN);
 
         const unknownFiles: string[] = [];
         const mismatchedFiles: string[] = [];
         const invalidFiles: string[] = [];
+        const emptyMaskFiles: string[] = [];
         let appliedCount = 0;
 
         for (const f of segMaskFiles) {
@@ -359,26 +495,19 @@ export default function EducationLearningPage() {
             continue;
           }
 
-          let maskImageIds: string[] = [];
+          let maskData: ArrayLike<number> | null = null;
+          let maskDims: [number, number, number] | null = null;
           try {
-            maskImageIds = await createNiftiImageIdsAndCacheMetadata({
-              url: URL.createObjectURL(f),
-            });
+            const parsedMask = await readNiftiMaskData(f);
+            maskData = parsedMask.values;
+            maskDims = parsedMask.dims;
           } catch {
             invalidFiles.push(f.name);
             continue;
           }
 
-          const maskVolumeId = `nifti:mask:${labelId}:${f.name}`;
-          const maskVol = await volumeLoader.createAndCacheVolume(maskVolumeId, {
-            imageIds: maskImageIds,
-          });
-          await maskVol.load();
-
-          const maskData = getScalarData(maskVol);
-          const maskDims = getDimensions(maskVol);
           if (!maskData || !maskDims) {
-            mismatchedFiles.push(f.name);
+            invalidFiles.push(f.name);
             continue;
           }
 
@@ -393,12 +522,22 @@ export default function EducationLearningPage() {
 
           const N = maskData.length;
           const chunk = 1_000_000;
+          let writtenForMask = 0;
           for (let i = 0; i < N; i += chunk) {
             const end = Math.min(N, i + chunk);
             for (let j = i; j < end; j++) {
-              if (maskData[j] > 0) fullData[j] = labelId;
+              const value = Number(maskData[j] ?? 0);
+              if (Number.isFinite(value) && value !== 0) {
+                mergedBuffer[j] = labelId;
+                writtenForMask += 1;
+              }
             }
             await new Promise((r) => setTimeout(r, 0));
+          }
+
+          if (writtenForMask === 0) {
+            emptyMaskFiles.push(f.name);
+            continue;
           }
 
           appliedCount += 1;
@@ -415,8 +554,14 @@ export default function EducationLearningPage() {
             parts.push(`nesedia rozmery: ${mismatchedFiles.slice(0, 4).join(", ")}`);
           if (invalidFiles.length)
             parts.push(`neplatny NIfTI: ${invalidFiles.slice(0, 4).join(", ")}`);
+          if (emptyMaskFiles.length)
+            parts.push(`prazdne masky: ${emptyMaskFiles.slice(0, 4).join(", ")}`);
           setError(`Niektore masky sa nepodarilo nacitat (${parts.join("; ")}).`);
         }
+
+        // Commit the merged buffer to the labelmap's underlying slice images.
+        fullLabelmap.voxelManager?.setCompleteScalarDataArray?.(mergedBuffer);
+        mergedMaskHasData = true;
 
         fullSegVolumeRef.current = fullLabelmap;
       } else {
@@ -448,19 +593,13 @@ export default function EducationLearningPage() {
           );
         }
 
-        let nonZero = 0;
-        let min = Number.POSITIVE_INFINITY;
-        let max = Number.NEGATIVE_INFINITY;
-        const N = segData.length;
-        const step = Math.max(1, Math.floor(N / 500_000));
-        for (let i = 0; i < N; i += step) {
-          const v = Number(segData[i] ?? 0);
-          if (v !== 0) nonZero += 1;
-          if (v < min) min = v;
-          if (v > max) max = v;
+        if (segMaskFiles.length && !mergedMaskHasData) {
+          throw new Error("Segmentation neobsahuje ziadne nenulove labely.");
         }
 
-        if (nonZero === 0 || !isFinite(min) || !isFinite(max)) {
+        const { hasNonZero, min, max } = await inspectSegmentationData(segData);
+
+        if (!segMaskFiles.length && (!hasNonZero || !isFinite(min) || !isFinite(max))) {
           throw new Error("Segmentation neobsahuje ziadne nenulove labely.");
         }
       } catch (e: any) {
@@ -468,7 +607,7 @@ export default function EducationLearningPage() {
       }
 
       // Derived labelmap overlay.
-      const derived = await volumeLoader.createAndCacheDerivedLabelmapVolume(LEARNING_VOLUME_ID, {
+      const derived = await volumeLoader.createAndCacheDerivedLabelmapVolume(currentCtVolumeId, {
         volumeId: SEG_SELECTED_LABELMAP_VOLUME_ID,
       });
       await derived.load?.();
@@ -582,7 +721,7 @@ export default function EducationLearningPage() {
     return () => {
       cancelled = true;
     };
-  }, [imageIds, segImageIds, segMaskFiles, canMpr, viewports, renderingEngineId, toolset.renderingEngineId]);
+  }, [imageIds, segImageIds, segMaskFiles, canMpr, viewports, renderingEngineId, toolset.renderingEngineId, currentCtVolumeId]);
 
   const applyLabelToOverlay = async (label: number | null) => {
     try {
@@ -591,26 +730,28 @@ export default function EducationLearningPage() {
       if (!fullSeg || !derived) return;
 
       const fullData = getScalarData(fullSeg);
-      const derivedData = getScalarData(derived);
-      if (!fullData || !derivedData) return;
+      if (!fullData) return;
+      const N = fullData.length;
+
+      // Build a fresh local buffer; setCompleteScalarDataArray commits it slice-by-slice.
+      // Direct writes to getCompleteScalarDataArray()'s return value are discarded (it's a copy).
+      const derivedBuffer = new Uint8Array(N);
 
       if (pickMode === "all") {
-        derivedData.set(fullData);
-      } else if (!label) {
-        derivedData.fill(0);
-      } else {
-        derivedData.fill(0);
-
-        const N = fullData.length;
+        for (let j = 0; j < N; j++) derivedBuffer[j] = fullData[j];
+      } else if (label) {
         const chunk = 1_000_000;
         for (let i = 0; i < N; i += chunk) {
           const end = Math.min(N, i + chunk);
           for (let j = i; j < end; j++) {
-            if (fullData[j] === label) derivedData[j] = 1;
+            if (fullData[j] === label) derivedBuffer[j] = 1;
           }
           await new Promise((r) => setTimeout(r, 0));
         }
       }
+      // else: label is null → derivedBuffer stays all zeros (clear overlay)
+
+      derived.voxelManager?.setCompleteScalarDataArray?.(derivedBuffer);
 
       try {
         segmentation.triggerSegmentationEvents?.triggerSegmentationDataModified?.(
@@ -785,11 +926,12 @@ export default function EducationLearningPage() {
               Nahrať seg (.nii/.nii.gz)
               <input
                 type="file"
+                multiple
                 accept=".nii,.nii.gz,.zip,application/zip,application/gzip,application/octet-stream"
                 className="hidden"
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void onSegUpload(f);
+                  const files = Array.from(e.target.files ?? []);
+                  if (files.length) void onSegFilesUpload(files);
                 }}
               />
             </label>
@@ -877,6 +1019,7 @@ export default function EducationLearningPage() {
           </div>
         ) : (
           <TestingViewer
+            key={currentCtVolumeId}
             imageIds={imageIds}
             activeToolset={toolset}
             onViewportInfo={(info) => {

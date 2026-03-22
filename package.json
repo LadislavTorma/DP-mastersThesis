@@ -12,50 +12,48 @@
     "test:run": "vitest run"
   },
   "dependencies": {
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "clsx": "^2.1.1",
     "@cornerstonejs/core": "*",
     "@cornerstonejs/dicom-image-loader": "*",
     "@cornerstonejs/nifti-volume-loader": "*",
+    "@cornerstonejs/polymorphic-segmentation": "^4.15.1",
     "@cornerstonejs/tools": "*",
+    "@kitware/vtk.js": "34.15.1",
+    "clsx": "^2.1.1",
     "dicom-parser": "*",
     "dicomweb-client": "*",
     "gl-matrix": "*",
-    "jszip": "*",
     "jspdf": "^2.5.1",
-    "mathjs": "*",
+    "jszip": "*",
     "lodash": "*",
-    "vtk.js": "*",
-    "react-icons" : "*",
+    "mathjs": "*",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-icons": "*",
     "react-router-dom": "*",
-    "@kitware/vtk.js": "34.15.1"
-
+    "vtk.js": "*"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@originjs/vite-plugin-commonjs": "*",
+    "@tailwindcss/postcss": "^4.0.0",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.6.1",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
+    "autoprefixer": "^10.4.0",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
     "globals": "^16.5.0",
+    "jsdom": "^25.0.1",
+    "postcss": "^8.4.0",
+    "tailwindcss": "^4.0.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
     "vite": "^7.2.4",
-    "@originjs/vite-plugin-commonjs": "*",
-    "tailwindcss": "^4.0.0",
-    "@tailwindcss/postcss": "^4.0.0",
-    "postcss": "^8.4.0",
-    "autoprefixer": "^10.4.0"
-    ,"@testing-library/jest-dom": "^6.8.0"
-    ,"@testing-library/react": "^16.1.0"
-    ,"@testing-library/user-event": "^14.6.1"
-    ,"jsdom": "^25.0.1"
-    ,"vitest": "^2.1.8"
+    "vitest": "^2.1.8"
   }
-
-
 }

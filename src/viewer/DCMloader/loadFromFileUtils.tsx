@@ -92,20 +92,94 @@ async function extractImagesFromZip(zipBlob: File): Promise<File[]> {
   return extractedFiles;
 }
 
-const addFile = async (file: File): Promise<string[]> => {
-  const name = file.name.toLowerCase();
-  const isNiftiName = name.endsWith(".nii") || name.endsWith(".nii.gz");
+async function readHead(file: File, bytes = 512): Promise<Uint8Array> {
+  const buf = await file.slice(0, bytes).arrayBuffer();
+  return new Uint8Array(buf);
+}
 
-  // Try NIfTI only when the file name explicitly indicates NIfTI.
-  if (isNiftiName) {
-    try {
-      const imageIds = await createNiftiImageIdsAndCacheMetadata({
-        url: URL.createObjectURL(file),
-      });
-      return imageIds;
-    } catch (e) {
-      console.log("Not a NIfTI file", e);
-    }
+function isNiftiHeader(buf: Uint8Array): boolean {
+  if (buf.length < 4) return false;
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const little = dv.getInt32(0, true);
+  const big = dv.getInt32(0, false);
+  return little === 348 || big === 348;
+}
+
+function isGzip(buf: Uint8Array): boolean {
+  return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
+}
+
+async function isLikelyGitLfsPointer(file: File): Promise<boolean> {
+  const head = await file.slice(0, 256).text();
+  return head.includes("version https://git-lfs.github.com/spec/v1");
+}
+
+async function isLikelyNifti(file: File): Promise<boolean> {
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".nii") || name.endsWith(".nii.gz")) return true;
+
+  const head = await readHead(file, 512);
+  if (isNiftiHeader(head)) return true;
+
+  // Allow gzip-encoded NIfTI even when extension/MIME are unreliable.
+  if (name.endsWith(".gz") && isGzip(head)) return true;
+
+  return false;
+}
+
+async function normalizeNiftiFileForLoader(file: File): Promise<File> {
+  const lowerName = file.name.toLowerCase();
+
+  if (!lowerName.endsWith(".nii.gz")) {
+    return file;
+  }
+
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error(
+      "This browser does not support DecompressionStream for uploaded .nii.gz files."
+    );
+  }
+
+  const decompressedStream = file.stream().pipeThrough(
+    new DecompressionStream("gzip")
+  );
+  const decompressedBuffer = await new Response(decompressedStream).arrayBuffer();
+  const rawNiftiName = file.name.replace(/\.gz$/i, "");
+
+  return new File([decompressedBuffer], rawNiftiName, {
+    type: "application/octet-stream",
+  });
+}
+
+async function createNiftiImageIdsFromFile(file: File): Promise<string[]> {
+  if (await isLikelyGitLfsPointer(file)) {
+    throw new Error(
+      `${file.name} is a Git LFS pointer, not real binary data. Download the actual .nii/.nii.gz file.`
+    );
+  }
+
+  const normalizedNiftiFile = await normalizeNiftiFileForLoader(file);
+  const url = URL.createObjectURL(normalizedNiftiFile);
+
+  try {
+    return await createNiftiImageIdsAndCacheMetadata({ url });
+  } catch {
+    throw new Error(
+      `NIfTI could not be loaded (${file.name}). The file is likely corrupted, incomplete, or not a valid NIfTI.`
+    );
+  }
+}
+
+const addFile = async (file: File): Promise<string[]> => {
+  const likelyNifti = await isLikelyNifti(file);
+  if (likelyNifti) {
+    return createNiftiImageIdsFromFile(file);
+  }
+
+  if (await isLikelyGitLfsPointer(file)) {
+    throw new Error(
+      `${file.name} is a Git LFS pointer, not real binary data. Download the actual .nii/.nii.gz file.`
+    );
   }
 
   try {
@@ -113,11 +187,9 @@ const addFile = async (file: File): Promise<string[]> => {
     await prefetchMetadataInformation([imageId]);
     const stack = convertMultiframeImageIds([imageId]);
     return stack;
-  } catch (e) {
-    console.log("Not a DICOM image", e);
+  } catch (e: any) {
+    throw new Error(`${file.name} is not a valid DICOM or NIfTI file.`);
   }
-
-  return [];
 };
 
 const handleFileUpload = async (file: File): Promise<string[]> => {
@@ -141,6 +213,7 @@ const handleFileUpload = async (file: File): Promise<string[]> => {
     }
   } catch (error) {
     console.error(`Error processing the file ${file.name}`, error);
+    throw error;
   }
 
   return imageIds;
@@ -151,5 +224,6 @@ export {
   prefetchMetadataInformation,
   extractImagesFromZip,
   addFile,
+  createNiftiImageIdsFromFile,
   handleFileUpload,
 };

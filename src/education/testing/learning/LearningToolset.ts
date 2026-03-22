@@ -10,6 +10,7 @@ import type { TestingToolset } from "../core/TestingViewer";
 
 export const LEARNING_RENDERING_ENGINE_ID = "myRenderingEngine";
 export const LEARNING_VOLUME_ID = "cornerstoneStreamingImageVolume:learningVolume";
+export const LEARNING_NIFTI_VOLUME_ID = "nifti:learningVolume";
 
 const colorsByOrientation: Record<string, string> = {
   axial: "rgb(191,33,47)",
@@ -111,17 +112,17 @@ const learningViewports = mpr3dPrimaryLayout.map((vp) => {
   return { ...vp, toolGroup: LEARNING_VOLUME_TOOLGROUP.toolGroupId };
 });
 
-export function useLearningToolset(): TestingToolset<null> {
+export function useLearningToolset(volumeId = LEARNING_VOLUME_ID): TestingToolset<null> {
   return useMemo(() => {
     return {
       renderingEngineId: LEARNING_RENDERING_ENGINE_ID,
-      volumeId: LEARNING_VOLUME_ID,
+      volumeId,
       viewports: learningViewports,
       ensureToolGroups: () => {
-        createToolGroup(LEARNING_VOLUME_TOOLGROUP as any, LEARNING_VOLUME_ID);
-        createToolGroup(defaultToolGroups.volume3dToolGroup, LEARNING_VOLUME_ID);
+        createToolGroup(LEARNING_VOLUME_TOOLGROUP as any, volumeId);
+        createToolGroup(defaultToolGroups.volume3dToolGroup, volumeId);
       },
       extractCandidate: () => null,
     };
-  }, []);
+  }, [volumeId]);
 }
