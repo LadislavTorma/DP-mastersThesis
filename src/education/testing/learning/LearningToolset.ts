@@ -7,46 +7,11 @@ import { defaultToolGroups } from "../../../viewer/DCMviewer/DefaultToolGroups";
 import { mpr3dPrimaryLayout } from "../../../viewer/DCMviewer/mpr3dPrimaryLayout";
 
 import type { TestingToolset } from "../core/TestingViewer";
+import { normalizeOrientationKey, ORIENTATION_COLORS } from "../core/orientationUtils";
 
 export const LEARNING_RENDERING_ENGINE_ID = "myRenderingEngine";
 export const LEARNING_VOLUME_ID = "cornerstoneStreamingImageVolume:learningVolume";
 export const LEARNING_NIFTI_VOLUME_ID = "nifti:learningVolume";
-
-const colorsByOrientation: Record<string, string> = {
-  axial: "rgb(191,33,47)",
-  sagittal: "rgb(0,111,60)",
-  coronal: "rgb(38,75,150)",
-};
-
-const normalizeOrientationKey = (
-  orientation: Enums.OrientationAxis | string | undefined,
-  viewportId?: string
-): keyof typeof colorsByOrientation | undefined => {
-  if (orientation === Enums.OrientationAxis.AXIAL || orientation === "AXIAL" || orientation === "axial") {
-    return "axial";
-  }
-  if (
-    orientation === Enums.OrientationAxis.SAGITTAL ||
-    orientation === "SAGITTAL" ||
-    orientation === "sagittal"
-  ) {
-    return "sagittal";
-  }
-  if (
-    orientation === Enums.OrientationAxis.CORONAL ||
-    orientation === "CORONAL" ||
-    orientation === "coronal"
-  ) {
-    return "coronal";
-  }
-  if (viewportId) {
-    const id = viewportId.toLowerCase();
-    if (id.includes("axial")) return "axial";
-    if (id.includes("sagittal")) return "sagittal";
-    if (id.includes("coronal")) return "coronal";
-  }
-  return undefined;
-};
 
 export const LEARNING_VOLUME_TOOLGROUP = {
   toolGroupId: "LEARNING_VOLUME_TOOLGROUP",
@@ -90,7 +55,7 @@ export const LEARNING_VOLUME_TOOLGROUP = {
         ],
         getReferenceLineColor(viewportId: string, renderingEngineId?: string): string {
           const keyFromId = normalizeOrientationKey(undefined, viewportId);
-          if (keyFromId) return colorsByOrientation[keyFromId];
+          if (keyFromId) return ORIENTATION_COLORS[keyFromId];
 
           const renderingEngine = getRenderingEngine(renderingEngineId ?? LEARNING_RENDERING_ENGINE_ID);
           if (!renderingEngine) return "black";
@@ -100,7 +65,7 @@ export const LEARNING_VOLUME_TOOLGROUP = {
             | string
             | undefined;
           const key = normalizeOrientationKey(orientation, viewportId);
-          return (key && colorsByOrientation[key]) ?? "black";
+          return (key && ORIENTATION_COLORS[key]) ?? "black";
         },
       },
     },

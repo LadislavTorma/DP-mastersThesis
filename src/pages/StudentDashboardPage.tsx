@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../api/http";
 import { useAuth } from "../auth/AuthContext";
+import { cardClass } from "../styles/commonClasses";
 
 type AttemptItem = {
   id: string;
@@ -40,8 +41,7 @@ type AttemptsResponse = {
   attempts: AttemptItem[];
 };
 
-const card =
-  "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
+const card = cardClass;
 
 const surfaceCard = "rounded-2xl border border-white/10 bg-black/20 p-4";
 const labelClass = "text-xs font-medium tracking-wide text-zinc-400";

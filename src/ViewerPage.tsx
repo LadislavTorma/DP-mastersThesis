@@ -18,18 +18,12 @@ import {
   sortSeriesImageIds,
   type SeriesRecord,
 } from "./viewer/study/studyManager";
+import { btnClass, cardClass, fieldClass } from "./styles/commonClasses";
 
 const RENDERING_ENGINE_ID = "myRenderingEngine";
 const VOLUME_ID = "cornerstoneStreamingImageVolume:myVolume";
 
 type LayoutKey = "stack" | "mpr2x2" | "mpr3d" | "mpr3" | "3d" | "stackMpr";
-
-const card =
-  "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
-const btn =
-  "inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition disabled:opacity-40 disabled:pointer-events-none";
-const field =
-  "rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
 
 export default function ViewerPage() {
   const [imageIds, setImageIds] = useState<string[]>([]);
@@ -161,7 +155,7 @@ export default function ViewerPage() {
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-3">
-      <div className={card + " p-3 flex flex-wrap items-center gap-3"}>
+      <div className={cardClass + " p-3 flex flex-wrap items-center gap-3"}>
         <div className="flex items-center gap-3 min-w-[16rem]">
           <input
             id="dicom-upload"
@@ -172,7 +166,7 @@ export default function ViewerPage() {
             className="sr-only"
           />
 
-          <label htmlFor="dicom-upload" className={btn + " cursor-pointer select-none"}>
+          <label htmlFor="dicom-upload" className={btnClass + " cursor-pointer select-none"}>
             Nahrať DICOM
           </label>
 
@@ -192,7 +186,7 @@ export default function ViewerPage() {
           <select
             value={selectedSeries?.seriesInstanceUid ?? ""}
             onChange={(e) => onSelectSeries(e.target.value)}
-            className={field}
+            className={fieldClass}
           >
             {seriesList.map((s) => (
               <option key={s.seriesInstanceUid} value={s.seriesInstanceUid}>
@@ -207,7 +201,7 @@ export default function ViewerPage() {
             type="button"
             onClick={() => setLayoutKey("stack")}
             disabled={!imageIds.length}
-            className={btn}
+            className={btnClass}
           >
             Stack
           </button>
@@ -217,7 +211,7 @@ export default function ViewerPage() {
             onClick={() => setLayoutKey("stackMpr")}
             disabled={!imageIds.length || !canMpr}
             title={!canMpr ? "Pre MPR potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
-            className={btn}
+            className={btnClass}
           >
             Stack + MPR
           </button>
@@ -227,7 +221,7 @@ export default function ViewerPage() {
             onClick={() => setLayoutKey("mpr3")}
             disabled={!imageIds.length || !canMpr}
             title={!canMpr ? "Pre MPR potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
-            className={btn}
+            className={btnClass}
           >
             MPR 3
           </button>
@@ -237,7 +231,7 @@ export default function ViewerPage() {
             onClick={() => setLayoutKey("mpr2x2")}
             disabled={!imageIds.length || !canMpr}
             title={!canMpr ? "Pre MPR a 3D potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
-            className={btn}
+            className={btnClass}
           >
             MPR 2x2
           </button>
@@ -247,7 +241,7 @@ export default function ViewerPage() {
             onClick={() => setLayoutKey("mpr3d")}
             disabled={!imageIds.length || !canMpr}
             title={!canMpr ? "Pre MPR a 3D potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
-            className={btn}
+            className={btnClass}
           >
             3D + MPR
           </button>
@@ -257,7 +251,7 @@ export default function ViewerPage() {
             onClick={() => setLayoutKey("3d")}
             disabled={!imageIds.length || !canMpr}
             title={!canMpr ? "Pre 3D potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
-            className={btn}
+            className={btnClass}
           >
             3D
           </button>
@@ -283,12 +277,12 @@ export default function ViewerPage() {
               onViewportActivated={onViewportActivated}
             />
           ) : (
-            <div className={card + " p-6 text-sm opacity-80"}>Vyber DICOM súbory.</div>
+            <div className={cardClass + " p-6 text-sm opacity-80"}>Vyber DICOM súbory.</div>
           )}
         </div>
 
         {imageIds.length > 0 && (
-          <div className={card + " shrink-0 p-2 flex flex-col"}>
+          <div className={cardClass + " shrink-0 p-2 flex flex-col"}>
             <Toolbar
               toolGroupId={toolbarToolGroupId}
               preset={volume3dPreset}

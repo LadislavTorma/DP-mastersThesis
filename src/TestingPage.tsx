@@ -35,13 +35,6 @@ export default function TestingPage() {
         "Test MPR plane setup (origin + normal) against a saved reference.",
       href: "/education/testing/mpr",
     },
-    {
-      title: "(TBD)",
-      badge: "Soon",
-      description:
-        "Current placeholder for future tests that may be added later.",
-      href: "/education/testing/tbd-2",
-    },
   ];
 
   return (
@@ -60,7 +53,7 @@ export default function TestingPage() {
             </div>
             <p className="mt-2 text-sm leading-relaxed text-zinc-400">
               A section for tool practice and educational tests. Cards for Measuring,
-              Segmentation, and MPR are ready, with one placeholder for future additions.
+              Segmentation, and MPR are ready.
             </p>
           </div>
 

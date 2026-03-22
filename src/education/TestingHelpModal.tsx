@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
+import { btnClass } from "../styles/commonClasses";
 
-const btn =
-  "inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition disabled:opacity-40 disabled:pointer-events-none";
+const btn = btnClass;
 
 interface TestingHelpModalProps {
   open: boolean;

@@ -1,6 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import * as csTools from "@cornerstonejs/tools";
-import { activateTool, isToolActive } from "../viewer/DCMviewer/ToolService";
+import { useMemo, useState } from "react";
 import {
   FaAdjust,
   FaArrowsAltV,
@@ -9,17 +7,12 @@ import {
   FaPaintBrush,
   FaSearchPlus,
 } from "react-icons/fa";
-
-type ToolButton = {
-  key: string;
-  label: string;
-  Icon: React.ComponentType<{ className?: string }>;
-};
+import ToolButtonsColumn from "./toolbars/ToolButtonsColumn";
+import type { ToolButton } from "./toolbars/toolbarPrimitives";
+import { useBrushSizeConfig } from "./toolbars/useBrushSizeConfig";
 
 export default function SegmentationToolbar({ toolGroupId }: { toolGroupId: string }) {
   const [brushSize, setBrushSize] = useState(8);
-  const btnBase =
-    "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition";
 
   const tools = useMemo<ToolButton[]>(
     () => [
@@ -34,40 +27,11 @@ export default function SegmentationToolbar({ toolGroupId }: { toolGroupId: stri
     []
   );
 
-  useEffect(() => {
-    const toolGroup = (csTools as any)?.ToolGroupManager?.getToolGroup?.(toolGroupId);
-    if (!toolGroup) return;
-    try {
-      toolGroup.setToolConfiguration("Brush", { brushSize });
-    } catch {
-      // ignore
-    }
-    try {
-      toolGroup.setToolConfiguration("SphereBrush", { brushSize });
-    } catch {
-      // ignore
-    }
-  }, [brushSize, toolGroupId]);
+  useBrushSizeConfig(toolGroupId, brushSize);
 
   return (
     <div className="flex flex-col items-center gap-2">
-      {tools.map((t) => {
-        const active = isToolActive(toolGroupId, t.key);
-        const Icon = t.Icon;
-        return (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => activateTool(toolGroupId, t.key)}
-            className={active ? btnBase + " bg-white/[0.10]" : btnBase}
-            aria-pressed={active}
-            aria-label={t.label}
-            title={t.label}
-          >
-            <Icon className="h-4 w-4" />
-          </button>
-        );
-      })}
+      <ToolButtonsColumn toolGroupId={toolGroupId} tools={tools} />
 
       <div className="mt-2 w-full">
         <div className="text-[11px] text-zinc-300">Brush size: {brushSize}</div>

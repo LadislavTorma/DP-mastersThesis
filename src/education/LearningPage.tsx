@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import * as nifti from "nifti-reader-js";
 import { extractImagesFromZip, handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
 import { getRenderingEngine, volumeLoader } from "@cornerstonejs/core";
 import { segmentation, Enums as csToolsEnums } from "@cornerstonejs/tools";
@@ -18,6 +17,14 @@ import {
   LEARNING_VOLUME_TOOLGROUP,
   useLearningToolset,
 } from "./testing/learning/LearningToolset";
+import { getScalarData } from "./testing/segmentation/segmentationUtils";
+import { readNiftiMaskData, resolveAssetUrl } from "./learning/niftiUtils";
+import {
+  clampInt,
+  getDimensions,
+  inspectSegmentationData,
+} from "./learning/segmentationDataUtils";
+import { btnClass, cardClass, fieldClass } from "../styles/commonClasses";
 
 // Plná Totalseg segmentation ako volume načítaná z NIfTI.
 const SEG_FULL_VOLUME_ID = "nifti:totalsegFull";
@@ -32,12 +39,9 @@ const SEG_SELECTED_LABELMAP_VOLUME_ID = "totalsegSelectedLabelmap";
 const SEGMENTATION_ID = "totalsegSelected";
 
 // UI tokeny
-const card =
-  "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
-const btn =
-  "inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition disabled:opacity-40 disabled:pointer-events-none";
-const field =
-  "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
+const card = cardClass;
+const btn = btnClass;
+const field = "w-full " + fieldClass;
 
 type LabelPickMode = "single" | "all";
 
@@ -53,147 +57,6 @@ function normalizeLabelKey(value: string) {
 const TOTALSEG_NAME_TO_ID = new Map<string, number>(
   Object.entries(TOTALSEG_LABELS).map(([id, name]) => [normalizeLabelKey(name), Number(id)])
 );
-
-function getScalarData(volume: any): any | null {
-  try {
-    const vm = volume?.voxelManager;
-    const d = vm?.getCompleteScalarDataArray?.() ?? vm?.getScalarData?.();
-    if (d) return d;
-  } catch {
-  }
-
-  try {
-    const d = volume?.getScalarData?.();
-    if (d) return d;
-  } catch {
-  }
-
-  try {
-    if (volume?.scalarData) return volume.scalarData;
-  } catch {
-  }
-
-  try {
-    const scalars =
-      volume?.imageData?.getPointData?.()?.getScalars?.()?.getData?.();
-    if (scalars) return scalars;
-  } catch {
-  }
-
-  return null;
-}
-
-function getDimensions(volume: any): [number, number, number] | null {
-  try {
-    const dims = volume?.dimensions;
-    if (Array.isArray(dims) && dims.length >= 3) return [dims[0], dims[1], dims[2]];
-  } catch {
-  }
-
-  try {
-    const dims = volume?.voxelManager?.dimensions;
-    if (Array.isArray(dims) && dims.length >= 3) return [dims[0], dims[1], dims[2]];
-  } catch {
-  }
-
-  try {
-    const d = volume?.imageData?.getDimensions?.();
-    if (Array.isArray(d) && d.length >= 3) return [d[0], d[1], d[2]];
-  } catch {
-  }
-
-  return null;
-}
-
-function clampInt(v: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, Math.trunc(v)));
-}
-
-async function inspectSegmentationData(data: ArrayLike<number>) {
-  let hasNonZero = false;
-  let min = Number.POSITIVE_INFINITY;
-  let max = Number.NEGATIVE_INFINITY;
-  const chunk = 1_000_000;
-
-  for (let i = 0; i < data.length; i += chunk) {
-    const end = Math.min(data.length, i + chunk);
-    for (let j = i; j < end; j++) {
-      const value = Number(data[j] ?? 0);
-      if (value !== 0) {
-        hasNonZero = true;
-      }
-      if (value < min) min = value;
-      if (value > max) max = value;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-
-  return { hasNonZero, min, max };
-}
-
-function createTypedArrayForNifti(
-  header: nifti.NIFTI1 | nifti.NIFTI2,
-  imageBuffer: ArrayBuffer
-): ArrayLike<number> {
-  switch (header.datatypeCode) {
-    case nifti.NIFTI1.TYPE_UINT8:
-      return new Uint8Array(imageBuffer);
-    case nifti.NIFTI1.TYPE_INT8:
-      return new Int8Array(imageBuffer);
-    case nifti.NIFTI1.TYPE_UINT16:
-      return new Uint16Array(imageBuffer);
-    case nifti.NIFTI1.TYPE_INT16:
-      return new Int16Array(imageBuffer);
-    case nifti.NIFTI1.TYPE_UINT32:
-      return new Uint32Array(imageBuffer);
-    case nifti.NIFTI1.TYPE_INT32:
-      return new Int32Array(imageBuffer);
-    case nifti.NIFTI1.TYPE_FLOAT32:
-      return new Float32Array(imageBuffer);
-    case nifti.NIFTI1.TYPE_FLOAT64:
-      return new Float64Array(imageBuffer);
-    default:
-      throw new Error(`Unsupported NIfTI datatype for segmentation: ${header.datatypeCode}`);
-  }
-}
-
-async function readNiftiMaskData(file: File): Promise<{
-  dims: [number, number, number];
-  values: ArrayLike<number>;
-}> {
-  let data = await file.arrayBuffer();
-  if (nifti.isCompressed(data)) {
-    data = nifti.decompress(data) as ArrayBuffer;
-  }
-
-  if (!nifti.isNIFTI(data)) {
-    throw new Error(`Invalid NIfTI mask file: ${file.name}`);
-  }
-
-  const header = nifti.readHeader(data);
-  if (!header) {
-    throw new Error(`NIfTI header could not be read: ${file.name}`);
-  }
-
-  const image = nifti.readImage(header, data);
-  const dims: [number, number, number] = [
-    Number(header.dims[1] ?? 0),
-    Number(header.dims[2] ?? 0),
-    Number(header.dims[3] ?? 0),
-  ];
-
-  return {
-    dims,
-    values: createTypedArrayForNifti(header, image),
-  };
-}
-
-function resolveAssetUrl(path: string) {
-  const base = import.meta.env.BASE_URL || "/";
-  const baseUrl = new URL(base, window.location.origin);
-  const normalized = path.startsWith("/") ? path.slice(1) : path;
-  return new URL(normalized, baseUrl).toString();
-}
 
 const DEMO_CT_PATH = "learning/case01/ct.nii.gz";
 const DEMO_SEG_PATH = "learning/case01/seg_multilabel.nii.gz";

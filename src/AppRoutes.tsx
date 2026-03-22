@@ -7,14 +7,13 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import AppLayout from "./AppLayout";
 
 // Stránka/view pre DICOM viewer
-import ViewerPage from "./viewerPage";
+import ViewerPage from "./ViewerPage";
 import AboutPage from "./AboutPage";
 import TestingPage from "./TestingPage";
 import LearningPage from "./education/LearningPage";
 import TestingMeasuringPage from "./education/TestingMeasuringPage";
 import TestingSegmentationPage from "./education/TestingSegmentationPage";
 import TestingMprPage from "./education/TestingMprPage";
-import TestingTbd2Page from "./education/TestingTbd2Page";
 import LoginPage from "./pages/LoginPage";
 import StudentDashboardPage from "./pages/StudentDashboardPage";
 import { RequireAuth, RoleHomeRedirect } from "./auth/RouteGuards";
@@ -77,10 +76,6 @@ export default function AppRoutes() {
         <Route
           path="/education/testing/mpr"
           element={<TestingMprPage />}
-        />
-        <Route
-          path="/education/testing/tbd-2"
-          element={<TestingTbd2Page />}
         />
 
         {/* Catch-all: všetko ostatné spadne do "Not found" */}

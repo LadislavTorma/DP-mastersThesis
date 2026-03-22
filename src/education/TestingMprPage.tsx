@@ -18,6 +18,10 @@ import TestingLeftPanel, { testingBtnClassName } from "./testing/core/TestingLef
 import TestingViewer from "./testing/core/TestingViewer";
 import { useDatasetLoader } from "./testing/core/useDatasetLoader";
 import { useTestingHelpModal } from "./testing/core/useTestingHelpModal";
+import {
+  buildInitialResults,
+  useTestingTaskFlow,
+} from "./testing/core/useTestingTaskFlow";
 
 import { MPR_TEST, MPR_TEST_CONFIG } from "./testing/mpr/mprConfig";
 import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measuring/MeasuringToolset";
@@ -49,11 +53,11 @@ import {
   loadMprReferences,
   type MprReferenceEntry,
 } from "./testing/mpr/mprStorage";
+import { captureViewportCanvas } from "./testing/core/viewportCapture";
+import { cardClass, fieldClass } from "../styles/commonClasses";
 
-const card =
-  "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
-const field =
-  "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
+const card = cardClass;
+const field = "w-full " + fieldClass;
 const animationDurationOptionsMs = [4000, 6000, 8000, 10000, 15000, 20000, 30000, 40000, 50000] as const;
 const reportViewportOrder = [
   { viewportId: "CT_AXIAL", label: "Axial" },
@@ -91,20 +95,17 @@ type MprReportAssets = {
   }>;
 };
 
-function getInitialResults(): Record<string, StepResult> {
-  const out: Record<string, StepResult> = {};
-  for (const c of MPR_TEST_CONFIG.cases) {
-    for (const t of c.tasks) {
-      out[`${c.caseId}:${t.taskId}`] = { status: "todo", tries: 0 };
-    }
-  }
-  return out;
-}
+const initialResults = buildInitialResults(
+  MPR_TEST_CONFIG.cases,
+  () => ({ status: "todo", tries: 0 } as StepResult)
+);
 
 export default function TestingMprPage() {
-  const [stepIndex, setStepIndex] = useState<number>(0);
-  const activeCase = MPR_TEST_CONFIG.cases[stepIndex];
-  const activeTask = activeCase.tasks[0];
+  const [viewerResetSignal, setViewerResetSignal] = useState(0);
+  const { activeCase, activeTask, pendingAutoLoadStepRef, requestStep, stepIndex, stepKey } =
+    useTestingTaskFlow(MPR_TEST_CONFIG.cases, () => {
+      setViewerResetSignal((n) => n + 1);
+    });
 
   const dataset = useDatasetLoader({
     caseAssetPath: activeCase.assetPath,
@@ -113,7 +114,7 @@ export default function TestingMprPage() {
   const toolset = useMeasuringToolset();
 
   const [refs, setRefs] = useState<Record<string, Record<string, MprReferenceEntry>>>({});
-  const [results, setResults] = useState<Record<string, StepResult>>(getInitialResults());
+  const [results, setResults] = useState<Record<string, StepResult>>(initialResults);
 
   const [imageIds, setImageIds] = useState<string[]>([]);
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
@@ -123,7 +124,6 @@ export default function TestingMprPage() {
   const [acceptedMprOriginToleranceMm, setAcceptedMprOriginToleranceMm] = useState<number>(activeTask.mprOriginToleranceMm);
   const [acceptedMprNormalToleranceDeg, setAcceptedMprNormalToleranceDeg] = useState<number>(activeTask.mprNormalToleranceDeg);
 
-  const [viewerResetSignal, setViewerResetSignal] = useState(0);
   const [taskStarted, setTaskStarted] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
@@ -139,13 +139,11 @@ export default function TestingMprPage() {
   const [isReferencePreviewAnimating, setIsReferencePreviewAnimating] = useState(false);
   const [animationDurationMs, setAnimationDurationMs] = useState<number>(40000);
 
-  const pendingAutoLoadStepRef = useRef<number | null>(null);
   const { role } = useAuth();
   const author = useMemo(() => role === "PROFESSOR", [role]);
 
   const isLoading = dataset.status === "loading";
 
-  const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
   const effectiveMprOriginToleranceMm =
@@ -165,91 +163,6 @@ export default function TestingMprPage() {
   const getViewportCameras = useCallback(() => {
     return readViewportCameras(renderingEngineId, toolset.viewports as any);
   }, [renderingEngineId, toolset.viewports]);
-
-  const drawSvgToCanvas = async (
-    ctx: CanvasRenderingContext2D,
-    svg: SVGSVGElement,
-    width: number,
-    height: number
-  ) => {
-    try {
-      const clone = svg.cloneNode(true) as SVGSVGElement;
-      clone.setAttribute("width", String(width));
-      clone.setAttribute("height", String(height));
-      if (!clone.getAttribute("viewBox")) {
-        clone.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      }
-
-      const data = new XMLSerializer().serializeToString(clone);
-      const blob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-
-      await new Promise<void>((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-          ctx.drawImage(img, 0, 0, width, height);
-          URL.revokeObjectURL(url);
-          resolve();
-        };
-        img.onerror = () => {
-          URL.revokeObjectURL(url);
-          resolve();
-        };
-        img.src = url;
-      });
-    } catch {
-      // ignore
-    }
-  };
-
-  const captureViewportCanvas = async (viewportId: string) => {
-    try {
-      const engine = getRenderingEngine(renderingEngineId ?? toolset.renderingEngineId);
-      if (!engine) return null;
-      const vp: any = engine.getViewport(viewportId);
-      if (!vp) return null;
-      const element: HTMLElement | null = vp?.element ?? null;
-      const canvases = element ? Array.from(element.querySelectorAll("canvas")) : [];
-      const baseCanvas: HTMLCanvasElement | null =
-        canvases[0] ?? vp?.canvas ?? vp?.getCanvas?.() ?? null;
-      if (!baseCanvas) return null;
-
-      const canvas = document.createElement("canvas");
-      canvas.width = baseCanvas.width;
-      canvas.height = baseCanvas.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-
-      if (canvases.length) {
-        canvases.forEach((layer) => {
-          try {
-            if (layer.width === canvas.width && layer.height === canvas.height) {
-              ctx.drawImage(layer, 0, 0);
-            } else {
-              ctx.drawImage(layer, 0, 0, canvas.width, canvas.height);
-            }
-          } catch {
-            // ignore
-          }
-        });
-      } else {
-        ctx.drawImage(baseCanvas, 0, 0);
-      }
-
-      if (element) {
-        const svgs = Array.from(element.querySelectorAll("svg")) as SVGSVGElement[];
-        for (const svg of svgs) {
-          // Overlay SVGs (crosshair lines) on top of canvas.
-          // eslint-disable-next-line no-await-in-loop
-          await drawSvgToCanvas(ctx, svg, canvas.width, canvas.height);
-        }
-      }
-
-      return canvas;
-    } catch {
-      return null;
-    }
-  };
 
   const buildCompositeFromSnapshots = (shots: CapturedViewportSnapshot[]) => {
     const first = shots[0];
@@ -290,7 +203,12 @@ export default function TestingMprPage() {
     const shots: CapturedViewportSnapshot[] = [];
     for (const entry of reportViewportOrder) {
       // eslint-disable-next-line no-await-in-loop
-      const canvas = await captureViewportCanvas(entry.viewportId);
+      const canvas = await captureViewportCanvas({
+        renderingEngineId,
+        fallbackRenderingEngineId: toolset.renderingEngineId,
+        viewportId: entry.viewportId,
+        includeSvgOverlays: true,
+      });
       if (!canvas) continue;
       shots.push({
         viewportId: entry.viewportId,
@@ -887,12 +805,9 @@ export default function TestingMprPage() {
     await dataset.load();
   };
 
-  const requestStep = (idx: number) => {
-    if (idx < 0 || idx >= MPR_TEST_CONFIG.cases.length) return;
-    setViewerResetSignal((n) => n + 1);
+  const requestStepAndReset = (idx: number) => {
     dataset.reset();
-    pendingAutoLoadStepRef.current = idx;
-    setStepIndex(idx);
+    requestStep(idx);
   };
 
   const onSelectSeries = (seriesInstanceUid: string) => {
@@ -1133,7 +1048,7 @@ export default function TestingMprPage() {
           onSelectCase={(idx) => {
             if (isLoading) return;
             setDetailsOpen(true);
-            requestStep(idx);
+            requestStepAndReset(idx);
           }}
           onReloadActiveCase={() => {
             if (isLoading) return;

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as csCore from "@cornerstonejs/core";
-import { getRenderingEngine } from "@cornerstonejs/core";
 import { jsPDF } from "jspdf";
 import * as csTools from "@cornerstonejs/tools";
 
@@ -22,6 +21,10 @@ import TestingLeftPanel, {
 import TestingViewer from "./testing/core/TestingViewer";
 import { useDatasetLoader } from "./testing/core/useDatasetLoader";
 import { useTestingHelpModal } from "./testing/core/useTestingHelpModal";
+import {
+  buildInitialResults,
+  useTestingTaskFlow,
+} from "./testing/core/useTestingTaskFlow";
 
 import {
   SEGMENTATION_TEST,
@@ -51,26 +54,23 @@ import {
   clearSegmentationData,
   computeSegmentationStats,
 } from "./testing/segmentation/segmentationUtils";
+import { captureViewportPngDataUrl } from "./testing/core/viewportCapture";
+import { cardClass, fieldClass } from "../styles/commonClasses";
 
-const card =
-  "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
-const field =
-  "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
+const card = cardClass;
+const field = "w-full " + fieldClass;
 
-function getInitialResults(): Record<string, StepResult> {
-  const out: Record<string, StepResult> = {};
-  for (const c of SEGMENTATION_TEST_CONFIG.cases) {
-    for (const t of c.tasks) {
-      out[`${c.caseId}:${t.taskId}`] = { status: "todo", tries: 0 };
-    }
-  }
-  return out;
-}
+const initialResults = buildInitialResults(
+  SEGMENTATION_TEST_CONFIG.cases,
+  () => ({ status: "todo", tries: 0 } as StepResult)
+);
 
 export default function TestingSegmentationPage() {
-  const [stepIndex, setStepIndex] = useState<number>(0);
-  const activeCase = SEGMENTATION_TEST_CONFIG.cases[stepIndex];
-  const activeTask = activeCase.tasks[0];
+  const [viewerResetSignal, setViewerResetSignal] = useState(0);
+  const { activeCase, activeTask, pendingAutoLoadStepRef, requestStep, stepIndex, stepKey } =
+    useTestingTaskFlow(SEGMENTATION_TEST_CONFIG.cases, () => {
+      setViewerResetSignal((n) => n + 1);
+    });
 
   const dataset = useDatasetLoader({
     caseAssetPath: activeCase.assetPath,
@@ -81,9 +81,7 @@ export default function TestingSegmentationPage() {
   const [refs, setRefs] = useState<
     Record<string, Record<string, SegmentationReferenceEntry>>
   >({});
-  const [results, setResults] = useState<Record<string, StepResult>>(
-    getInitialResults()
-  );
+  const [results, setResults] = useState<Record<string, StepResult>>(initialResults);
 
   const [imageIds, setImageIds] = useState<string[]>([]);
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
@@ -97,20 +95,16 @@ export default function TestingSegmentationPage() {
   const [acceptedVolumeTolerancePct, setAcceptedVolumeTolerancePct] = useState<number>(activeTask.volumeTolerancePct);
   const [acceptedCentroidToleranceMm, setAcceptedCentroidToleranceMm] = useState<number>(activeTask.centroidToleranceMm);
 
-  const [viewerResetSignal, setViewerResetSignal] = useState(0);
-
   const [taskStarted, setTaskStarted] = useState(false);
   const [renderingEngineId, setRenderingEngineId] = useState<
     string | undefined
   >(undefined);
 
-  const pendingAutoLoadStepRef = useRef<number | null>(null);
   const { role } = useAuth();
   const author = useMemo(() => role === "PROFESSOR", [role]);
 
   const isLoading = dataset.status === "loading" || isPickingFiles;
 
-  const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
   const effectiveVolumeTolerancePct =
@@ -171,35 +165,7 @@ export default function TestingSegmentationPage() {
     return computeSegmentationStats(derivedLabelmapVolumeRef.current);
   }, [viewportIds]);
 
-  const captureViewportScreenshot = () => {
-    try {
-      const engine = getRenderingEngine(
-        renderingEngineId ?? toolset.renderingEngineId
-      );
-      if (!engine) return null;
-      const viewportId = (toolset.viewports as any[])[0]?.id;
-      if (!viewportId) return null;
-      const vp: any = engine.getViewport(viewportId);
-      const baseCanvas: HTMLCanvasElement | null =
-        vp?.canvas ??
-        vp?.getCanvas?.() ??
-        vp?.element?.querySelector?.("canvas") ??
-        null;
-      if (!baseCanvas) return null;
-
-      const canvas = document.createElement("canvas");
-      canvas.width = baseCanvas.width;
-      canvas.height = baseCanvas.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      ctx.drawImage(baseCanvas, 0, 0);
-      return canvas.toDataURL("image/png");
-    } catch {
-      return null;
-    }
-  };
-
-  const exportResultsPdf = () => {
+  const exportResultsPdf = async () => {
     const ref = refForActive;
     const cand = submittedCandidate;
     if (!ref || !cand) return;
@@ -224,7 +190,14 @@ export default function TestingSegmentationPage() {
         ? centroidDiff <= activeTask.centroidToleranceMm
         : null;
 
-    const screenshot = captureViewportScreenshot();
+    const viewportId = (toolset.viewports as any[])[0]?.id;
+    const screenshot = viewportId
+      ? await captureViewportPngDataUrl({
+          renderingEngineId,
+          fallbackRenderingEngineId: toolset.renderingEngineId,
+          viewportId,
+        })
+      : null;
 
     const doc = new jsPDF({ unit: "pt", format: "a4" });
     let y = 48;
@@ -459,16 +432,13 @@ export default function TestingSegmentationPage() {
     await dataset.load();
   };
 
-  const requestStep = (idx: number) => {
-    if (idx < 0 || idx >= SEGMENTATION_TEST_CONFIG.cases.length) return;
-    setViewerResetSignal((n) => n + 1);
+  const requestStepAndReset = (idx: number) => {
     dataset.reset();
-    pendingAutoLoadStepRef.current = idx;
-    setStepIndex(idx);
+    requestStep(idx);
   };
 
-  const goPrev = () => requestStep(stepIndex - 1);
-  const goNext = () => requestStep(stepIndex + 1);
+  const goPrev = () => requestStepAndReset(stepIndex - 1);
+  const goNext = () => requestStepAndReset(stepIndex + 1);
 
   const onPickFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -889,7 +859,7 @@ export default function TestingSegmentationPage() {
           isLoading={isLoading}
           onSelectCase={(idx) => {
             if (isLoading) return;
-            requestStep(idx);
+            requestStepAndReset(idx);
           }}
           onReloadActiveCase={() => {
             if (isLoading) return;

@@ -24,7 +24,6 @@
     "gl-matrix": "*",
     "jspdf": "^2.5.1",
     "jszip": "*",
-    "lodash": "*",
     "mathjs": "*",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

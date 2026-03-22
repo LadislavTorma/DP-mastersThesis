@@ -16,6 +16,10 @@ import TestingLeftPanel, { testingBtnClassName } from "./testing/core/TestingLef
 import TestingViewer from "./testing/core/TestingViewer";
 import { useDatasetLoader } from "./testing/core/useDatasetLoader";
 import { useTestingHelpModal } from "./testing/core/useTestingHelpModal";
+import {
+  buildInitialResults,
+  useTestingTaskFlow,
+} from "./testing/core/useTestingTaskFlow";
 
 import { MEASURING_TEST, MEASURING_TEST_CONFIG } from "./testing/measuring/measuringConfig";
 import { MEASURING_VOLUME_TOOLGROUP, useMeasuringToolset } from "./testing/measuring/MeasuringToolset";
@@ -35,26 +39,22 @@ import {
   loadReferences,
   type ReferenceMap,
 } from "./measuringTest/measuringTestStorage";
+import { cardClass, fieldClass } from "../styles/commonClasses";
 
-const card =
-  "rounded-2xl border border-white/10 bg-white/[0.04] shadow-lg shadow-black/30";
-const field =
-  "w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-2 focus:ring-white/10";
+const card = cardClass;
+const field = "w-full " + fieldClass;
 
-function getInitialResults(): Record<string, StepResult> {
-  const out: Record<string, StepResult> = {};
-  for (const c of MEASURING_TEST_CONFIG.cases) {
-    for (const t of c.tasks) {
-      out[`${c.caseId}:${t.taskId}`] = { status: "todo", tries: 0 };
-    }
-  }
-  return out;
-}
+const initialResults = buildInitialResults(
+  MEASURING_TEST_CONFIG.cases,
+  () => ({ status: "todo", tries: 0 } as StepResult)
+);
 
 export default function TestingMeasuringPage() {
-  const [stepIndex, setStepIndex] = useState<number>(0);
-  const activeCase = MEASURING_TEST_CONFIG.cases[stepIndex];
-  const activeTask = activeCase.tasks[0];
+  const [viewerResetSignal, setViewerResetSignal] = useState(0);
+  const { activeCase, activeTask, pendingAutoLoadStepRef, requestStep, stepIndex, stepKey } =
+    useTestingTaskFlow(MEASURING_TEST_CONFIG.cases, () => {
+      setViewerResetSignal((n) => n + 1);
+    });
 
   const dataset = useDatasetLoader({
     caseAssetPath: activeCase.assetPath,
@@ -63,7 +63,7 @@ export default function TestingMeasuringPage() {
   const toolset = useMeasuringToolset();
 
   const [refs, setRefs] = useState<ReferenceMap>({});
-  const [results, setResults] = useState<Record<string, StepResult>>(getInitialResults());
+  const [results, setResults] = useState<Record<string, StepResult>>(initialResults);
 
   const [imageIds, setImageIds] = useState<string[]>([]);
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
@@ -73,19 +73,15 @@ export default function TestingMeasuringPage() {
   const [acceptedTolerance, setAcceptedTolerance] = useState<number>(activeTask.tolerance);
   const [acceptedLocationToleranceMm, setAcceptedLocationToleranceMm] = useState<number>(activeTask.locationToleranceMm ?? 0);
 
-  const [viewerResetSignal, setViewerResetSignal] = useState(0);
-
   const [taskStarted, setTaskStarted] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [renderingEngineId, setRenderingEngineId] = useState<string | undefined>(undefined);
 
-  const pendingAutoLoadStepRef = useRef<number | null>(null);
   const { role } = useAuth();
   const author = useMemo(() => role === "PROFESSOR", [role]);
 
   const isLoading = dataset.status === "loading";
 
-  const stepKey = `${activeCase.caseId}:${activeTask.taskId}`;
   const stepResult = results[stepKey] ?? { status: "todo", tries: 0 };
 
   const refForActive = refs?.[activeCase.caseId]?.[activeTask.taskId];
@@ -237,12 +233,9 @@ export default function TestingMeasuringPage() {
     await dataset.load();
   };
 
-  const requestStep = (idx: number) => {
-    if (idx < 0 || idx >= MEASURING_TEST_CONFIG.cases.length) return;
-    setViewerResetSignal((n) => n + 1);
+  const requestStepAndReset = (idx: number) => {
     dataset.reset();
-    pendingAutoLoadStepRef.current = idx;
-    setStepIndex(idx);
+    requestStep(idx);
   };
 
   const onSelectSeries = (seriesInstanceUid: string) => {
@@ -528,7 +521,7 @@ export default function TestingMeasuringPage() {
           onSelectCase={(idx) => {
             if (isLoading) return;
             setDetailsOpen(true);
-            requestStep(idx);
+            requestStepAndReset(idx);
           }}
           onReloadActiveCase={() => {
             if (isLoading) return;

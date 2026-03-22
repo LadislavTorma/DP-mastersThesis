@@ -8,46 +8,11 @@ import { mpr3dPrimaryLayout } from "../../../viewer/DCMviewer/mpr3dPrimaryLayout
 
 import type { TestingToolset } from "../core/TestingViewer";
 import { extractCandidate, type MeasurementCandidate } from "./measuringCandidate";
+import { normalizeOrientationKey, ORIENTATION_COLORS } from "../core/orientationUtils";
 
 // IDs pre Cornerstone: musia byť konzistentné naprieč viewer kódom.
 export const MEASURING_RENDERING_ENGINE_ID = "myRenderingEngine";
 export const MEASURING_VOLUME_ID = "cornerstoneStreamingImageVolume:measuringVolume";
-
-const colorsByOrientation: Record<string, string> = {
-  axial: "rgb(191,33,47)",
-  sagittal: "rgb(0,111,60)",
-  coronal: "rgb(38,75,150)",
-};
-
-const normalizeOrientationKey = (
-  orientation: Enums.OrientationAxis | string | undefined,
-  viewportId?: string
-): keyof typeof colorsByOrientation | undefined => {
-  if (orientation === Enums.OrientationAxis.AXIAL || orientation === "AXIAL" || orientation === "axial") {
-    return "axial";
-  }
-  if (
-    orientation === Enums.OrientationAxis.SAGITTAL ||
-    orientation === "SAGITTAL" ||
-    orientation === "sagittal"
-  ) {
-    return "sagittal";
-  }
-  if (
-    orientation === Enums.OrientationAxis.CORONAL ||
-    orientation === "CORONAL" ||
-    orientation === "coronal"
-  ) {
-    return "coronal";
-  }
-  if (viewportId) {
-    const id = viewportId.toLowerCase();
-    if (id.includes("axial")) return "axial";
-    if (id.includes("sagittal")) return "sagittal";
-    if (id.includes("coronal")) return "coronal";
-  }
-  return undefined;
-};
 
 // Tool group pre MPR (volume) s MPR lines + meracie nástroje.
 export const MEASURING_VOLUME_TOOLGROUP = {
@@ -92,7 +57,7 @@ export const MEASURING_VOLUME_TOOLGROUP = {
         ],
         getReferenceLineColor(viewportId: string, renderingEngineId?: string): string {
           const keyFromId = normalizeOrientationKey(undefined, viewportId);
-          if (keyFromId) return colorsByOrientation[keyFromId];
+          if (keyFromId) return ORIENTATION_COLORS[keyFromId];
 
           const renderingEngine = getRenderingEngine(renderingEngineId ?? MEASURING_RENDERING_ENGINE_ID);
           if (!renderingEngine) return "black";
@@ -102,7 +67,7 @@ export const MEASURING_VOLUME_TOOLGROUP = {
             | string
             | undefined;
           const key = normalizeOrientationKey(orientation, viewportId);
-          return (key && colorsByOrientation[key]) ?? "black";
+          return (key && ORIENTATION_COLORS[key]) ?? "black";
         },
       },
     },
