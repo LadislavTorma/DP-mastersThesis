@@ -8,7 +8,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
-    return <div className={shell}>Načítavam používateľa...</div>;
+    return <div className={shell}>Loading user...</div>;
   }
 
   if (!isAuthenticated) {
@@ -22,14 +22,18 @@ export function RoleHomeRedirect() {
   const { role, isLoading, isAuthenticated } = useAuth();
 
   if (isLoading) {
-    return <div className={shell}>Načítavam rolu používateľa...</div>;
+    return <div className={shell}>Loading user role...</div>;
   }
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
 
-  if (role === "PROFESSOR" || role === "STUDENT") {
+  if (role === "PROFESSOR") {
+    return <Navigate to="/education/testing/measuring?author=1" replace />;
+  }
+
+  if (role === "STUDENT") {
     return <Navigate to="/user" replace />;
   }
 

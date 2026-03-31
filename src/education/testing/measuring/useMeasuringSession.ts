@@ -5,7 +5,10 @@ import type { MeasurementCandidate } from "./measuringCandidate";
 import type { MeasuringTestDefinition } from "../../measuringTest/measuringTestConfig";
 import type { ReferenceMap } from "../../measuringTest/measuringTestStorage";
 import { evaluateMeasuringCandidate } from "./measuringEvaluation";
-import { loadReferences, saveReference } from "../../measuringTest/measuringTestStorage";
+import {
+  loadReferencesFromCache,
+  saveReference,
+} from "../../measuringTest/measuringTestStorage";
 import type { ViewportCameraState } from "./mpr";
 
 export type StepStatus = "todo" | "inProgress" | "submitted";
@@ -59,7 +62,7 @@ export function useMeasuringSession(params: {
   const [submittedCandidate, setSubmittedCandidate] = useState<MeasuringSubmittedCandidate | null>(null);
   const [hasAnnotations, setHasAnnotations] = useState(false);
 
-  const saveRef = (acceptedDeviation?: {
+  const saveRef = async (acceptedDeviation?: {
     acceptedTolerance?: number;
     acceptedLocationToleranceMm?: number;
     referenceCompositeDataUrl?: string;
@@ -71,27 +74,32 @@ export function useMeasuringSession(params: {
 
     const mprPlanes = getMprPlanes();
 
-    saveReference(test, activeCaseId, activeTaskId, {
-      toolKey: candidate.toolKey,
-      value: candidate.value,
-      unit: candidate.unit,
-      acceptedTolerance:
-        typeof acceptedDeviation?.acceptedTolerance === "number"
-          ? acceptedDeviation.acceptedTolerance
-          : activeTask.tolerance,
-      acceptedLocationToleranceMm:
-        typeof acceptedDeviation?.acceptedLocationToleranceMm === "number"
-          ? acceptedDeviation.acceptedLocationToleranceMm
-          : activeTask.locationToleranceMm,
-      referenceCompositeDataUrl: acceptedDeviation?.referenceCompositeDataUrl,
-      pointsWorld: candidate.pointsWorld,
-      viewportOrientation: candidate.viewportOrientation,
-      viewportId: candidate.viewportId,
-      mprPlanes,
-      viewportCameras: getViewportCameras?.(),
-    });
-    setRefs(loadReferences(test));
-    onError(null);
+    try {
+      await saveReference(test, activeCaseId, activeTaskId, {
+        toolKey: candidate.toolKey,
+        value: candidate.value,
+        unit: candidate.unit,
+        acceptedTolerance:
+          typeof acceptedDeviation?.acceptedTolerance === "number"
+            ? acceptedDeviation.acceptedTolerance
+            : activeTask.tolerance,
+        acceptedLocationToleranceMm:
+          typeof acceptedDeviation?.acceptedLocationToleranceMm === "number"
+            ? acceptedDeviation.acceptedLocationToleranceMm
+            : activeTask.locationToleranceMm,
+        referenceCompositeDataUrl: acceptedDeviation?.referenceCompositeDataUrl,
+        pointsWorld: candidate.pointsWorld,
+        viewportOrientation: candidate.viewportOrientation,
+        viewportId: candidate.viewportId,
+        mprPlanes,
+        viewportCameras: getViewportCameras?.(),
+      });
+      setRefs(loadReferencesFromCache(test));
+      onError(null);
+    } catch (error) {
+      setRefs(loadReferencesFromCache(test));
+      onError(error instanceof Error ? error.message : "Failed to save reference.");
+    }
   };
 
   const submit = () => {
@@ -100,7 +108,7 @@ export function useMeasuringSession(params: {
       return;
     }
 
-    const latestRefs = loadReferences(test);
+    const latestRefs = loadReferencesFromCache(test);
     const ref = latestRefs?.[activeCaseId]?.[activeTaskId];
 
     const { passed, message } = evaluateMeasuringCandidate({

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as csCore from "@cornerstonejs/core";
-import { jsPDF } from "jspdf";
 import * as csTools from "@cornerstonejs/tools";
 
 import { handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
@@ -56,6 +55,8 @@ import {
 } from "./testing/segmentation/segmentationUtils";
 import { captureViewportPngDataUrl } from "./testing/core/viewportCapture";
 import { cardClass, fieldClass } from "../styles/commonClasses";
+import { jsPDF } from "jspdf";
+import { renderMprPdfReport } from "./testing/mpr/mprPdfReport";
 
 const card = cardClass;
 const field = "w-full " + fieldClass;
@@ -96,6 +97,7 @@ export default function TestingSegmentationPage() {
   const [acceptedCentroidToleranceMm, setAcceptedCentroidToleranceMm] = useState<number>(activeTask.centroidToleranceMm);
 
   const [taskStarted, setTaskStarted] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [renderingEngineId, setRenderingEngineId] = useState<
     string | undefined
   >(undefined);
@@ -199,110 +201,105 @@ export default function TestingSegmentationPage() {
         })
       : null;
 
+    const volumeScore =
+      typeof diffPct === "number" ? Math.max(0, 100 - (diffPct / Math.max(activeTask.volumeTolerancePct, 0.001)) * 100) : null;
+    const centroidScore =
+      typeof centroidDiff === "number"
+        ? Math.max(0, 100 - (centroidDiff / Math.max(activeTask.centroidToleranceMm, 0.001)) * 100)
+        : null;
+    const scoreValues = [volumeScore, centroidScore].filter((value): value is number => typeof value === "number");
+    const overallScore = scoreValues.length ? scoreValues.reduce((sum, value) => sum + value, 0) / scoreValues.length : null;
+
+    const formatPoint = (point: [number, number, number] | null | undefined) =>
+      point ? `${point[0].toFixed(2)}, ${point[1].toFixed(2)}, ${point[2].toFixed(2)}` : "n/a";
+
+    const planeMetrics = [
+      {
+        viewportId: "SEG_VOLUME",
+        label: "Volume match",
+        scorePercent: volumeScore,
+        shiftErrMm: diffPct,
+        angleErrDeg: null,
+        candidateOriginText: `${cand.voxelCount} voxels`,
+        candidateNormalText: "n/a",
+        referenceOriginText: `${ref.voxelCount} voxels`,
+        referenceNormalText: "n/a",
+      },
+      {
+        viewportId: "SEG_CENTROID",
+        label: "Centroid match",
+        scorePercent: centroidScore,
+        shiftErrMm: centroidDiff,
+        angleErrDeg: null,
+        candidateOriginText: formatPoint(cand.centroidMm ?? null),
+        candidateNormalText: "n/a",
+        referenceOriginText: formatPoint(ref.centroidMm ?? null),
+        referenceNormalText: "n/a",
+      },
+    ];
+
+    const improvementHints = [
+      volumeOk === true
+        ? "Volume difference is within the accepted tolerance."
+        : "Reduce the segmented area to better match the reference volume.",
+      centroidOk === true
+        ? "Centroid location is within tolerance."
+        : "Shift segmentation placement towards the reference centroid.",
+      stepResult.passed
+        ? "Current segmentation satisfies grading thresholds."
+        : stepResult.message ?? "Refine both size and position before resubmission.",
+    ];
+
     const doc = new jsPDF({ unit: "pt", format: "a4" });
-    let y = 48;
-    const left = 40;
-    const pageHeight = doc.internal.pageSize.getHeight();
-
-    const setColor = (rgb: [number, number, number]) =>
-      doc.setTextColor(rgb[0], rgb[1], rgb[2]);
-    const resetColor = () => doc.setTextColor(20, 20, 20);
-    const ensureSpace = (needed: number) => {
-      if (y + needed <= pageHeight - 48) return;
-      doc.addPage();
-      y = 48;
-    };
-    const sectionTitle = (label: string) => {
-      ensureSpace(22);
-      doc.setFontSize(12);
-      resetColor();
-      doc.text(label, left, y);
-      y += 14;
-      doc.setFontSize(10);
-    };
-    const line = (
-      label: string,
-      value: string,
-      color?: [number, number, number]
-    ) => {
-      ensureSpace(14);
-      resetColor();
-      doc.text(`${label}:`, left, y);
-      if (color) setColor(color);
-      doc.text(value, left + 90, y);
-      resetColor();
-      y += 12;
-    };
-
-    doc.setFontSize(16);
-    doc.text("Segmentation Test Result", left, y);
-    y += 18;
-
-    doc.setFontSize(10);
-    line("Test", SEGMENTATION_TEST.testId);
-    line("Case", activeCase.caseId);
-    line("Task", `${activeTask.taskId} - ${activeTask.title}`);
-    line(
-      "Result",
-      stepResult.passed ? "OK" : "FAIL",
-      stepResult.passed ? [16, 185, 129] : [239, 68, 68]
-    );
-    if (stepResult.message) line("Message", stepResult.message);
-
-    y += 8;
-    sectionTitle("Objem");
-    line("Voxely", `${cand.voxelCount}`, [16, 185, 129]);
-    line("Referencia", `${ref.voxelCount}`, [245, 158, 11]);
-    line(
-      "Rozdiel",
-      diffPct !== null
-        ? `${diffPct.toFixed(1)}% (tol ${activeTask.volumeTolerancePct}%)`
+    await renderMprPdfReport(doc, {
+      title: "Segmentation Test Result",
+      subtitle: `${activeCase.title}. ${activeTask.title}`,
+      status: stepResult.passed ? "PASS" : "FAIL",
+      overallScore,
+      mainProblem: stepResult.passed
+        ? "Segmentation is within accepted volume and centroid tolerances."
+        : stepResult.message ?? "Segmentation differs from the stored reference.",
+      biggestDeviation:
+        typeof diffPct === "number"
+          ? `Volume diff ${diffPct.toFixed(1)}%`
+          : typeof centroidDiff === "number"
+            ? `Centroid diff ${centroidDiff.toFixed(2)} mm`
+            : "n/a",
+      weakestPlane: volumeScore !== null && centroidScore !== null
+        ? volumeScore <= centroidScore
+          ? "Volume match"
+          : "Centroid match"
         : "n/a",
-      volumeOk === null ? undefined : volumeOk ? [16, 185, 129] : [239, 68, 68]
-    );
+      maxRotationError: centroidDiff,
+      planeMetrics,
+      improvementHints,
+      comparison: {
+        yourSolutionTitle: "Your solution",
+        referenceSolutionTitle: "Reference solution",
+        yourCompositeUrl: screenshot ?? undefined,
+        referenceCompositeUrl: undefined,
+        viewportPairs: [
+          {
+            viewportId: "SEGMENTATION",
+            label: "Segmentation viewport",
+            yourSolutionUrl: screenshot ?? undefined,
+            referenceSolutionUrl: undefined,
+          },
+        ],
+      },
+      technical: {
+        testId: SEGMENTATION_TEST.testId,
+        caseId: activeCase.caseId,
+        taskId: activeTask.taskId,
+        viewportId,
+        message: stepResult.message,
+        originToleranceMm: activeTask.centroidToleranceMm,
+        normalToleranceDeg: activeTask.volumeTolerancePct,
+        toleranceLabel: `volume +/-${activeTask.volumeTolerancePct}%, centroid +/-${activeTask.centroidToleranceMm} mm`,
+      },
+    });
 
-    y += 6;
-    sectionTitle("Centroid");
-    line(
-      "Segmentacia",
-      cand.centroidMm ? cand.centroidMm.map((v) => v.toFixed(1)).join(", ") : "n/a",
-      [16, 185, 129]
-    );
-    line(
-      "Referencia",
-      ref.centroidMm ? ref.centroidMm.map((v) => v.toFixed(1)).join(", ") : "n/a",
-      [245, 158, 11]
-    );
-    line(
-      "Diff",
-      centroidDiff !== null
-        ? `${centroidDiff.toFixed(1)} mm (tol ${activeTask.centroidToleranceMm} mm)`
-        : "n/a",
-      centroidOk === null ? undefined : centroidOk ? [16, 185, 129] : [239, 68, 68]
-    );
-
-    if (screenshot) {
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const maxWidth = pageWidth - left * 2;
-      const img = new Image();
-
-      img.onload = () => {
-        const ratio = img.width / img.height || 1;
-        const imgWidth = Math.min(maxWidth, img.width);
-        const imgHeight = imgWidth / ratio;
-        ensureSpace(imgHeight + 10);
-        doc.addImage(screenshot, "PNG", left, y, imgWidth, imgHeight);
-        doc.save(`segmentation_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-      };
-
-      img.onerror = () => {
-        doc.save(`segmentation_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-      };
-
-      img.src = screenshot;
-    } else {
-      doc.save(`segmentation_${activeCase.caseId}_${activeTask.taskId}.pdf`);
-    }
+    doc.save(`segmentation_${activeCase.caseId}_${activeTask.taskId}.pdf`);
   };
 
   const {
@@ -378,7 +375,9 @@ export default function TestingSegmentationPage() {
   }, [getSegmentationStats, setCandidate, setError]);
 
   useEffect(() => {
-    setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
+    void (async () => {
+      setRefs(await loadSegmentationReferences(SEGMENTATION_TEST.testId));
+    })();
   }, []);
 
   useEffect(() => {
@@ -437,9 +436,6 @@ export default function TestingSegmentationPage() {
     requestStep(idx);
   };
 
-  const goPrev = () => requestStepAndReset(stepIndex - 1);
-  const goNext = () => requestStepAndReset(stepIndex + 1);
-
   const onPickFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
@@ -468,7 +464,7 @@ export default function TestingSegmentationPage() {
       setCandidate(null);
       setSubmittedCandidate(null);
     } catch (e: any) {
-      setError(e?.message ?? "Chyba pri nahrati suborov.");
+      setError(e?.message ?? "Error uploading files.");
     } finally {
       setIsPickingFiles(false);
     }
@@ -544,7 +540,7 @@ export default function TestingSegmentationPage() {
 
       setError(null);
 
-      // Dolezite. Odstran base volume z cache, aby sa nerecykloval stary dataset.
+      // Important: remove base volume from cache so an old dataset is not reused.
       try {
         (csCore as any)?.cache?.removeVolumeLoadObject?.(SEGMENTATION_VOLUME_ID);
       } catch {
@@ -560,7 +556,7 @@ export default function TestingSegmentationPage() {
         await baseVolume.load();
       } catch (e: any) {
         if (!cancelled) {
-          setError(e?.message ?? "Chyba pri createAndCacheVolume pre segmentation.");
+          setError(e?.message ?? "Error in createAndCacheVolume for segmentation.");
         }
         return;
       }
@@ -578,7 +574,7 @@ export default function TestingSegmentationPage() {
       } catch (e: any) {
         if (!cancelled) {
           setError(
-            e?.message ?? "Chyba pri createAndCacheDerivedLabelmapVolume."
+            e?.message ?? "Error in createAndCacheDerivedLabelmapVolume."
           );
         }
         return;
@@ -607,7 +603,7 @@ export default function TestingSegmentationPage() {
           );
         } catch (e: any) {
           if (!cancelled) {
-            setError(e?.message ?? "Chyba pri addSegmentations.");
+            setError(e?.message ?? "Error in addSegmentations.");
           }
           return;
         }
@@ -652,7 +648,7 @@ export default function TestingSegmentationPage() {
           } catch (e: any) {
             if (!cancelled) {
               setError(
-                e?.message ?? "Chyba pri addLabelmapRepresentationToViewport."
+                e?.message ?? "Error in addLabelmapRepresentationToViewport."
               );
             }
             return;
@@ -685,7 +681,7 @@ export default function TestingSegmentationPage() {
       }
 
       if (!cancelled) {
-        setError("Viewporty nie su ready. Segmentacia sa neinitla.");
+        setError("Viewports are not ready. Segmentation did not initialize.");
       }
     };
 
@@ -717,7 +713,7 @@ export default function TestingSegmentationPage() {
 
   const onResetAll = () => {
     const ok = window.confirm(
-      "Naozaj chces resetovat? Vymaze sa segmentacia a stav ulohy."
+      "Do you really want to reset? Segmentation and task state will be cleared."
     );
     if (!ok) return;
 
@@ -751,7 +747,7 @@ export default function TestingSegmentationPage() {
     introSessionKey: "dp.testing.segmentation.intro.v1",
     getTitle: (mode) =>
       mode === "intro"
-        ? "Ako pracovat so Segmentation testom"
+        ? "How to work with the Segmentation test"
         : mode === "hint"
         ? `Hint. ${activeCase.title}`
         : `Result. ${activeCase.title}`,
@@ -762,13 +758,13 @@ export default function TestingSegmentationPage() {
         return (
           <>
             <div className={helpSection}>
-              Tato stranka testuje segmentaciu v DICOMoch. Mas 3 kroky (Step 1–3) a kazdy krok ma vlastny ZIP dataset.
+              This page tests segmentation in DICOM datasets. You have 3 steps (Step 1-3), and each step has its own ZIP dataset.
             </div>
             <div className={helpSection + " grid gap-2"}>
-              <div className="font-semibold text-zinc-100">Postup</div>
-              <div>1) Vyber Step vlavo.</div>
-              <div>2) Klikni "Start task" a sprav segmentaciu.</div>
-              <div>3) Klikni "Submit".</div>
+              <div className="font-semibold text-zinc-100">Procedure</div>
+              <div>1) Select a step on the left.</div>
+              <div>2) Click "Start task" and create segmentation.</div>
+              <div>3) Click "Submit".</div>
             </div>
           </>
         );
@@ -850,57 +846,45 @@ export default function TestingSegmentationPage() {
         style={{ display: "grid", gridTemplateColumns: "380px 1fr" }}
       >
         <TestingLeftPanel
-          headerTitle="Education = Segmentation test"
-          headerSubtitle={`Rezim: ${author ? "author" : "student"}.`}
+          headerTitle="Education - Segmentation test"
+          headerSubtitle={`Mode: ${author ? "author" : "student"}.`}
           headerTag="SEG"
+          inlineActiveDetails={detailsOpen}
+          showStandaloneDetails={false}
           alert={alertNode}
           cases={caseItems}
           activeCaseIndex={stepIndex}
           isLoading={isLoading}
           onSelectCase={(idx) => {
             if (isLoading) return;
+            setDetailsOpen(true);
             requestStepAndReset(idx);
           }}
           onReloadActiveCase={() => {
             if (isLoading) return;
+            if (!detailsOpen) {
+              setDetailsOpen(true);
+              void loadCaseDataset();
+              return;
+            }
             void loadCaseDataset();
           }}
           activeTaskTitle={`${activeCase.title}. ${activeTask.title}`}
           activeTaskHint={activeTask.hint}
           taskActionButton={
             <button
-              className={testingBtnClassName}
+              className={testingBtnClassName + " w-full justify-start"}
               type="button"
               disabled={isLoading}
               onClick={() =>
                 help.openHelp(stepResult.status === "submitted" ? "result" : "hint")
               }
             >
-              {stepResult.status === "submitted" ? "Result" : "Hint"}
+              {stepResult.status === "submitted" ? "Result" : "Assignment"}
             </button>
           }
           actions={
             <>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  className={testingBtnClassName}
-                  onClick={goPrev}
-                  disabled={stepIndex === 0 || isLoading}
-                >
-                  Predosle
-                </button>
-                <button
-                  className={testingBtnClassName}
-                  onClick={goNext}
-                  disabled={
-                    stepIndex === SEGMENTATION_TEST_CONFIG.cases.length - 1 ||
-                    isLoading
-                  }
-                >
-                  Dalsie
-                </button>
-              </div>
-
               <button
                 className={testingBtnClassName}
                 onClick={startTask}
@@ -909,33 +893,25 @@ export default function TestingSegmentationPage() {
                 Start task
               </button>
 
-              <button
-                className={testingBtnClassName}
-                onClick={submit}
-                disabled={!taskStarted || stepResult.status === "submitted" || isLoading || isSubmitting}
-              >
-                Submit
-              </button>
-
               {author ? (
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     className={testingBtnClassName}
-                    onClick={() =>
-                      saveRef({
+                    onClick={() => {
+                      void saveRef({
                         acceptedVolumeTolerancePct,
                         acceptedCentroidToleranceMm,
-                      })
-                    }
+                      });
+                    }}
                     disabled={isLoading}
                   >
-                    Ulozit referenciu
+                    Save reference
                   </button>
                   <button
                     className={testingBtnClassName}
-                    onClick={() =>
-                      downloadSegmentationReferences(SEGMENTATION_TEST.testId)
-                    }
+                    onClick={() => {
+                      void downloadSegmentationReferences(SEGMENTATION_TEST.testId);
+                    }}
                     disabled={isLoading}
                   >
                     Export JSON
@@ -959,10 +935,10 @@ export default function TestingSegmentationPage() {
                             SEGMENTATION_TEST.testId,
                             f
                           );
-                          setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
+                          setRefs(await loadSegmentationReferences(SEGMENTATION_TEST.testId));
                           setError(null);
                         } catch (err: any) {
-                          setError(err?.message ?? "Chyba pri importe JSON.");
+                          setError(err?.message ?? "Error importing JSON.");
                         }
                       }}
                     />
@@ -970,8 +946,10 @@ export default function TestingSegmentationPage() {
                   <button
                     className={testingBtnClassName}
                     onClick={() => {
-                      clearSegmentationReferences(SEGMENTATION_TEST.testId);
-                      setRefs(loadSegmentationReferences(SEGMENTATION_TEST.testId));
+                      void (async () => {
+                        await clearSegmentationReferences(SEGMENTATION_TEST.testId);
+                        setRefs(await loadSegmentationReferences(SEGMENTATION_TEST.testId));
+                      })();
                     }}
                     disabled={isLoading}
                   >
@@ -985,7 +963,7 @@ export default function TestingSegmentationPage() {
             <>
               {author ? (
                 <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
-                  <div className="text-xs font-semibold text-zinc-300">Akceptovaná odchýlka</div>
+                  <div className="text-xs font-semibold text-zinc-300">Accepted deviation</div>
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <label className="grid gap-1 text-xs text-zinc-300">
                       Objem (%)
@@ -1016,10 +994,10 @@ export default function TestingSegmentationPage() {
               ) : null}
 
               <div className="mt-2 rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Referencia</div>
+                <div className="text-xs font-semibold text-zinc-300">Reference</div>
                 {refForActive ? (
                   <div className="mt-1 text-xs text-zinc-100">
-                    Voxely: {refForActive.voxelCount}
+                    Voxels: {refForActive.voxelCount}
                     {refForActive.centroidMm ? (
                       <span className="ml-2 text-zinc-400">Centroid OK</span>
                     ) : null}
@@ -1029,23 +1007,23 @@ export default function TestingSegmentationPage() {
                   </div>
                 ) : (
                   <div className="mt-1 text-xs text-zinc-400">
-                    Nie je ulozena.{" "}
-                    {author ? "Segmentuj a uloz." : "Popros autora o referenciu alebo import."}
+                    Not saved.{" "}
+                    {author ? "Create segmentation and save it." : "Ask the author for a reference or import."}
                   </div>
                 )}
               </div>
 
               <div className="rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Posledna segmentacia</div>
+                <div className="text-xs font-semibold text-zinc-300">Latest segmentation</div>
                 {candidate ? (
                   <div className="mt-1 text-xs text-zinc-100">Voxely: {candidate.voxelCount}</div>
                 ) : (
-                  <div className="mt-1 text-xs text-zinc-400">Zatial nic.</div>
+                  <div className="mt-1 text-xs text-zinc-400">Nothing yet.</div>
                 )}
               </div>
 
               <div className="rounded-xl border border-white/10 bg-black/10 p-3">
-                <div className="text-xs font-semibold text-zinc-300">Vysledok</div>
+                <div className="text-xs font-semibold text-zinc-300">Result</div>
                 {stepResult.status === "submitted" ? (
                   <div className="mt-1 text-xs text-zinc-100">
                     <span className={stepResult.passed ? "text-emerald-200" : "text-red-200"}>
@@ -1056,7 +1034,7 @@ export default function TestingSegmentationPage() {
                     ) : null}
                   </div>
                 ) : (
-                  <div className="mt-1 text-xs text-zinc-400">Zatial neodovzdane.</div>
+                  <div className="mt-1 text-xs text-zinc-400">Not submitted yet.</div>
                 )}
               </div>
 
@@ -1075,10 +1053,10 @@ export default function TestingSegmentationPage() {
                   htmlFor="dicom-upload-seg"
                   className={testingBtnClassName + " mt-2 cursor-pointer select-none"}
                 >
-                  Nahrat vlastne DICOM
+                  Upload your own DICOM
                 </label>
                 <div className="mt-2 text-xs text-zinc-400">
-                  {pickedFilesCount ? `Vybrate subory: ${pickedFilesCount}` : "Vyber .dcm alebo .zip."}
+                  {pickedFilesCount ? `Selected files: ${pickedFilesCount}` : "Select .dcm or .zip."}
                 </div>
               </div>
 
@@ -1100,6 +1078,15 @@ export default function TestingSegmentationPage() {
                 </div>
               ) : null}
             </>
+          }
+          footerActions={
+            <button
+              className={testingBtnClassName}
+              onClick={submit}
+              disabled={!taskStarted || stepResult.status === "submitted" || isLoading || isSubmitting}
+            >
+              Submit
+            </button>
           }
         />
 

@@ -1,6 +1,13 @@
 import { getRenderingEngine } from "@cornerstonejs/core";
 import { scrollVolume } from "@cornerstonejs/core/utilities/scroll";
-import type { MprLineState } from "../measuring/mpr";
+
+type MprLineState = {
+  mprKey: string;
+  lineKey: string;
+  start: number[];
+  end: number[];
+  angleDeg: number;
+};
 
 export type Vec3 = [number, number, number];
 
@@ -243,7 +250,7 @@ const settleReferenceState = (
   const ids = orderedViewportIds.length ? orderedViewportIds : Object.keys(target);
   if (!ids.length) return;
 
-  // 1) Najprv dorovnaj orientáciu/uhly bez zásahu do slice indexu.
+  // 1) First align orientation/angles without touching the slice index.
   for (let pass = 0; pass < passes; pass += 1) {
     for (const viewportId of ids) {
       applyViewStateNow(renderingEngineId, pickViewStates(target, [viewportId]), {
@@ -253,7 +260,7 @@ const settleReferenceState = (
     }
   }
 
-  // 2) Až potom dorovnaj origin/slice a plný camera state.
+  // 2) Then align origin/slice and full camera state.
   for (let pass = 0; pass < passes; pass += 1) {
     for (const viewportId of ids) {
       applyViewStateNow(renderingEngineId, pickViewStates(target, [viewportId]), {

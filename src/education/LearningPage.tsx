@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { extractImagesFromZip, handleFileUpload } from "../viewer/DCMloader/loadFromFileUtils";
+import {
+  extractImagesFromZip,
+  handleFileUpload,
+} from "../viewer/DCMloader/loadFromFileUtils";
 import { getRenderingEngine, volumeLoader } from "@cornerstonejs/core";
 import { segmentation, Enums as csToolsEnums } from "@cornerstonejs/tools";
 import {
@@ -8,7 +11,11 @@ import {
   sortSeriesImageIds,
   type SeriesRecord,
 } from "../viewer/study/studyManager";
-import { TOTALSEG_LABEL_OPTIONS, TOTALSEG_LABELS } from "./totalsegLabels";
+import {
+  TOTALSEG_LABEL_OPTIONS,
+  TOTALSEG_LABELS,
+  TOTALSEG_LABELS_LATIN,
+} from "./totalsegLabels";
 import LearningToolbar from "./LearningToolbar";
 import TestingViewer from "./testing/core/TestingViewer";
 import {
@@ -26,19 +33,19 @@ import {
 } from "./learning/segmentationDataUtils";
 import { btnClass, cardClass, fieldClass } from "../styles/commonClasses";
 
-// Plná Totalseg segmentation ako volume načítaná z NIfTI.
+// Full Totalseg segmentation loaded as a volume from NIfTI.
 const SEG_FULL_VOLUME_ID = "nifti:totalsegFull";
 
-// Plná labelmap z viacerých mask súborov (merged).
+// Full labelmap merged from multiple mask files.
 const SEG_FULL_LABELMAP_VOLUME_ID = "totalsegFullLabelmap";
 
-// Derived labelmap volume, ktorý renderujeme ako overlay (typicky iba vybraný organ).
+// Derived labelmap volume rendered as overlay (typically only selected organ).
 const SEG_SELECTED_LABELMAP_VOLUME_ID = "totalsegSelectedLabelmap";
 
 // Segmentation ID v Cornerstone Tools state.
 const SEGMENTATION_ID = "totalsegSelected";
 
-// UI tokeny
+// UI tokens
 const card = cardClass;
 const btn = btnClass;
 const field = "w-full " + fieldClass;
@@ -58,8 +65,80 @@ const TOTALSEG_NAME_TO_ID = new Map<string, number>(
   Object.entries(TOTALSEG_LABELS).map(([id, name]) => [normalizeLabelKey(name), Number(id)])
 );
 
-const DEMO_CT_PATH = "learning/case01/ct.nii.gz";
-const DEMO_SEG_PATH = "learning/case01/seg_multilabel.nii.gz";
+const DEMO_CASE_PATH = "learning/s0042";
+const DEMO_CT_PATH = `${DEMO_CASE_PATH}/ct.nii.gz`;
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchAssetBlobViaXhr(url: string): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", url, true);
+    xhr.responseType = "blob";
+    xhr.timeout = 60_000;
+
+    xhr.onload = () => {
+      const status = xhr.status;
+      if (status >= 200 && status < 300 && xhr.response instanceof Blob && xhr.response.size > 0) {
+        resolve(xhr.response);
+        return;
+      }
+      reject(new Error(`XHR failed (${status}) for ${url}.`));
+    };
+
+    xhr.onerror = () => reject(new Error(`XHR network error for ${url}.`));
+    xhr.onabort = () => reject(new Error(`XHR aborted for ${url}.`));
+    xhr.ontimeout = () => reject(new Error(`XHR timeout for ${url}.`));
+
+    xhr.send();
+  });
+}
+
+async function fetchAssetBlobWithRetry(assetPath: string, retries = 3): Promise<Blob> {
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const cacheBuster = `_t=${Date.now()}_${attempt}`;
+    const sep = assetPath.includes("?") ? "&" : "?";
+    const url = resolveAssetUrl(attempt === 0 ? assetPath : `${assetPath}${sep}${cacheBuster}`);
+
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(`Failed to fetch ${assetPath} (${res.status}).`);
+      }
+
+      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (contentType.includes("text/html")) {
+        throw new Error(`Server returned HTML instead of binary for ${assetPath}.`);
+      }
+
+      const blob = await res.blob();
+      if (!blob.size) {
+        throw new Error(`Received empty response for ${assetPath}.`);
+      }
+
+      return blob;
+    } catch (error) {
+      lastError = error;
+      if (attempt < retries) {
+        await sleep(250 * (attempt + 1));
+      }
+    }
+  }
+
+  const fallbackUrl = resolveAssetUrl(`${assetPath}${assetPath.includes("?") ? "&" : "?"}_xhr=${Date.now()}`);
+  try {
+    return await fetchAssetBlobViaXhr(fallbackUrl);
+  } catch (xhrError) {
+    if (lastError instanceof Error) {
+      throw new Error(`${lastError.message} Fallback failed: ${(xhrError as Error).message}`);
+    }
+    throw xhrError;
+  }
+}
 
 export default function EducationLearningPage() {
   const [imageIds, setImageIds] = useState<string[]>([]);
@@ -72,14 +151,17 @@ export default function EducationLearningPage() {
   const [isLoadingCt, setIsLoadingCt] = useState(false);
   const [isLoadingSeg, setIsLoadingSeg] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
 
   const [pickMode, setPickMode] = useState<LabelPickMode>("single");
   const [query, setQuery] = useState("");
   const [selectedLabel, setSelectedLabel] = useState<number | null>(null);
 
   const activeSegmentationIdRef = useRef<string | null>(null);
+  const segLoadVersionRef = useRef(0);
+  const organMaskFileCacheRef = useRef<Map<number, File>>(new Map());
 
-  // Cache volume objekty, nech to zbytočne nenačítava na každý klik.
+  // Cache volume objects to avoid unnecessary reload on every click.
   const fullSegVolumeRef = useRef<any>(null);
   const derivedLabelmapVolumeRef = useRef<any>(null);
 
@@ -93,13 +175,12 @@ export default function EducationLearningPage() {
 
   const toolset = useLearningToolset(currentCtVolumeId);
   const viewports = toolset.viewports as any[];
-  const hasSegmentation = segImageIds.length > 0 || segMaskFiles.length > 0;
 
   const filteredLabelOptions = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return TOTALSEG_LABEL_OPTIONS;
     return TOTALSEG_LABEL_OPTIONS.filter((o) =>
-      `${o.id} ${o.name}`.toLowerCase().includes(q)
+      `${o.id} ${o.name} ${o.englishName}`.toLowerCase().includes(q)
     );
   }, [query]);
 
@@ -109,48 +190,180 @@ export default function EducationLearningPage() {
 
   const loadDemoCt = async () => {
     setError(null);
+    setInfo(null);
     setIsLoadingCt(true);
     try {
-      const url = resolveAssetUrl(DEMO_CT_PATH);
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Nepodarilo sa načítať CT demo (${res.status}).`);
-      const blob = await res.blob();
+      const blob = await fetchAssetBlobWithRetry(DEMO_CT_PATH, 3);
       const file = new File([blob], "ct.nii.gz", { type: "application/gzip" });
-
       const ids = await handleFileUpload(file);
-      if (!ids?.length) throw new Error("CT demo je prázdne alebo sa nedalo spracovať.");
+
+      if (!ids?.length) throw new Error("DICOM demo is empty or could not be processed.");
 
       const list = buildSeriesIndex(ids);
       setSeriesList(list);
 
       const picked = pickDefaultSeries(list);
-      if (!picked) throw new Error("Nenašla sa vhodná CT séria v deme.");
-
-      setSelectedSeries(picked);
-      setImageIds(sortSeriesImageIds(picked));
+      if (picked) {
+        setSelectedSeries(picked);
+        setImageIds(sortSeriesImageIds(picked));
+      } else {
+        // NIfTI demo may not produce a DICOM-style series index; use all IDs directly.
+        setSelectedSeries(null);
+        setImageIds(ids);
+      }
     } catch (e: any) {
-      setError(e?.message ?? "Chyba pri načítaní CT demo.");
+      setInfo(null);
+      setError(e?.message ?? "Error loading DICOM demo.");
     } finally {
       setIsLoadingCt(false);
     }
   };
 
-  const loadDemoSeg = async () => {
+  const loadDemoSegForLabel = async (labelId: number) => {
+    const organName = TOTALSEG_LABELS[labelId];
+    if (!organName) {
+      setInfo(null);
+      setError("Invalid organ for segmentation loading.");
+      return;
+    }
+
+    const cached = organMaskFileCacheRef.current.get(labelId);
+    if (cached) {
+      setSegImageIds([]);
+      setSegMaskFiles([cached]);
+      return;
+    }
+
     setError(null);
+    setInfo(null);
     setIsLoadingSeg(true);
     try {
-      const url = resolveAssetUrl(DEMO_SEG_PATH);
+      const segPath = `${DEMO_CASE_PATH}/segmentations/${organName}.nii.gz`;
+      const url = resolveAssetUrl(segPath);
       const res = await fetch(url);
-      if (!res.ok) throw new Error(`Nepodarilo sa načítať TotalSegmentator demo (${res.status}).`);
+      if (!res.ok) {
+        throw new Error(`Failed to load segmentation for ${organName} (${res.status}).`);
+      }
       const blob = await res.blob();
-      const file = new File([blob], "seg_multilabel.nii.gz", { type: "application/gzip" });
+      const file = new File([blob], `${organName}.nii.gz`, { type: "application/gzip" });
 
-      const ids = await handleFileUpload(file);
-      if (!ids?.length) throw new Error("Segmentation demo je prázdne alebo sa nedalo spracovať.");
+      organMaskFileCacheRef.current.set(labelId, file);
       setSegMaskFiles([]);
-      setSegImageIds(ids);
+      setSegImageIds([]);
+      setSegMaskFiles([file]);
     } catch (e: any) {
-      setError(e?.message ?? "Chyba pri načítaní segmentation demo.");
+      setInfo(null);
+      setError(e?.message ?? "Error loading organ segmentation.");
+    } finally {
+      setIsLoadingSeg(false);
+    }
+  };
+
+  const onSelectOrgan = async (labelId: number) => {
+    const isTogglingOff = pickMode === "single" && selectedLabel === labelId;
+    setPickMode("single");
+
+    if (isTogglingOff) {
+      setSelectedLabel(null);
+      return;
+    }
+
+    setSelectedLabel(labelId);
+    if (!imageIds.length) return;
+
+    const hasSegVolumeLoaded = !!fullSegVolumeRef.current;
+    const hasSegImageIdsLoaded = segImageIds.length > 0;
+    const hasMultipleMaskFilesLoaded = segMaskFiles.length > 1;
+    const hasSameSingleMaskLoaded =
+      segMaskFiles.length === 1 &&
+      TOTALSEG_NAME_TO_ID.get(normalizeLabelKey(segMaskFiles[0].name)) === labelId;
+
+    // If full/multi segmentation is already loaded, just filter overlay in-place.
+    if (
+      hasSegVolumeLoaded ||
+      hasSegImageIdsLoaded ||
+      hasMultipleMaskFilesLoaded ||
+      hasSameSingleMaskLoaded
+    ) {
+      return;
+    }
+
+    await loadDemoSegForLabel(labelId);
+  };
+
+  const loadAllDemoSegmentations = async () => {
+    if (!imageIds.length) return;
+
+    setError(null);
+    setInfo(null);
+    setIsLoadingSeg(true);
+    try {
+      const labelEntries = Object.entries(TOTALSEG_LABELS).map(([id, organName]) => ({
+        labelId: Number(id),
+        organName,
+      }));
+
+      const loadedMaskFiles: File[] = [];
+      const missingMaskNames: string[] = [];
+      const failedMaskNames: string[] = [];
+
+      for (const entry of labelEntries) {
+        const cached = organMaskFileCacheRef.current.get(entry.labelId);
+        if (cached) {
+          loadedMaskFiles.push(cached);
+          continue;
+        }
+
+        const segPath = `${DEMO_CASE_PATH}/segmentations/${entry.organName}.nii.gz`;
+        const url = resolveAssetUrl(segPath);
+        try {
+          const res = await fetch(url);
+
+          if (!res.ok) {
+            if (res.status === 404) {
+              missingMaskNames.push(entry.organName);
+              continue;
+            }
+            failedMaskNames.push(`${entry.organName} (${res.status})`);
+            continue;
+          }
+
+          const blob = await res.blob();
+          const file = new File([blob], `${entry.organName}.nii.gz`, {
+            type: "application/gzip",
+          });
+
+          organMaskFileCacheRef.current.set(entry.labelId, file);
+          loadedMaskFiles.push(file);
+        } catch {
+          failedMaskNames.push(entry.organName);
+        }
+      }
+
+      if (!loadedMaskFiles.length) {
+        throw new Error("Failed to load any segmentations.");
+      }
+
+      setSegImageIds([]);
+      setSegMaskFiles(loadedMaskFiles);
+      setPickMode("all");
+      setSelectedLabel(null);
+
+      if (missingMaskNames.length || failedMaskNames.length) {
+        const parts: string[] = [];
+        if (missingMaskNames.length) {
+          parts.push(`missing: ${missingMaskNames.length}`);
+        }
+        if (failedMaskNames.length) {
+          parts.push(`failed fetch: ${failedMaskNames.length}`);
+        }
+        setInfo(
+          `Some masks could not be loaded (${parts.join(", ")}). Loaded: ${loadedMaskFiles.length}.`
+        );
+      }
+    } catch (e: any) {
+      setInfo(null);
+      setError(e?.message ?? "Error loading all segmentations.");
     } finally {
       setIsLoadingSeg(false);
     }
@@ -158,21 +371,27 @@ export default function EducationLearningPage() {
 
   const onCtUpload = async (file: File) => {
     setError(null);
+    setInfo(null);
     setIsLoadingCt(true);
     try {
       const ids = await handleFileUpload(file);
-      if (!ids?.length) throw new Error("CT súbor je prázdny alebo sa nedal spracovať.");
+      if (!ids?.length) throw new Error("file is empty or could not be processed.");
 
       const list = buildSeriesIndex(ids);
       setSeriesList(list);
 
       const picked = pickDefaultSeries(list);
-      if (!picked) throw new Error("Nenašla sa vhodná séria.");
-
-      setSelectedSeries(picked);
-      setImageIds(sortSeriesImageIds(picked));
+      if (picked) {
+        setSelectedSeries(picked);
+        setImageIds(sortSeriesImageIds(picked));
+      } else {
+        // For NIfTI uploads without series metadata, fall back to raw IDs.
+        setSelectedSeries(null);
+        setImageIds(ids);
+      }
     } catch (e: any) {
-      setError(e?.message ?? "Chyba pri nahratí CT.");
+      setInfo(null);
+      setError(e?.message ?? "Error uploading file.");
     } finally {
       setIsLoadingCt(false);
     }
@@ -180,6 +399,7 @@ export default function EducationLearningPage() {
 
   const onSegUpload = async (file: File) => {
     setError(null);
+    setInfo(null);
     setIsLoadingSeg(true);
     try {
       const labelFromName = TOTALSEG_NAME_TO_ID.get(normalizeLabelKey(file.name));
@@ -197,13 +417,13 @@ export default function EducationLearningPage() {
         });
 
         if (!niftiFiles.length) {
-          throw new Error("V ZIPe neboli ziadne .nii/.nii.gz subory.");
+          throw new Error("No .nii/.nii.gz files found in ZIP.");
         }
 
         if (niftiFiles.length === 1) {
           const ids = await handleFileUpload(niftiFiles[0]);
           if (!ids?.length)
-            throw new Error("Segmentation subor je prazdny alebo sa nedal spracovat.");
+            throw new Error("Segmentation file is empty or could not be processed.");
           setSegMaskFiles([]);
           setSegImageIds(ids);
         } else {
@@ -219,13 +439,14 @@ export default function EducationLearningPage() {
         } else {
           const ids = await handleFileUpload(file);
           if (!ids?.length)
-            throw new Error("Segmentation súbor je prázdny alebo sa nedal spracovať.");
+            throw new Error("Segmentation file is empty or could not be processed.");
           setSegMaskFiles([]);
           setSegImageIds(ids);
         }
       }
     } catch (e: any) {
-      setError(e?.message ?? "Chyba pri nahratí segmentation.");
+      setInfo(null);
+      setError(e?.message ?? "Error uploading segmentation.");
     } finally {
       setIsLoadingSeg(false);
     }
@@ -240,6 +461,7 @@ export default function EducationLearningPage() {
     }
 
     setError(null);
+    setInfo(null);
     setIsLoadingSeg(true);
     try {
       const niftiFiles = files.filter((file) => {
@@ -271,20 +493,21 @@ export default function EducationLearningPage() {
       setPickMode("single");
       setSelectedLabel(TOTALSEG_NAME_TO_ID.get(normalizeLabelKey(namedMaskFiles[0].name)) ?? null);
     } catch (e: any) {
+      setInfo(null);
       setError(e?.message ?? "Failed to upload segmentation files.");
     } finally {
       setIsLoadingSeg(false);
     }
   };
 
-  // Keď zmeníš sériu, uprac state a segmentation.
+  // When series changes, clean up state and segmentation.
   useEffect(() => {
     setSelectedLabel(null);
     setSegImageIds([]);
     setSegMaskFiles([]);
   }, [selectedSeries?.seriesInstanceUid]);
 
-  // Initializácia Totalseg overlay.
+  // Initialize Totalseg overlay.
   useEffect(() => {
     if (!imageIds.length) return;
     if (!segImageIds.length && !segMaskFiles.length) return;
@@ -323,6 +546,12 @@ export default function EducationLearningPage() {
       cleanupPrev();
       if (cancelled) return;
       let mergedMaskHasData = false;
+      const segVersion = ++segLoadVersionRef.current;
+      const fullSegVolumeId = segMaskFiles.length
+        ? `${SEG_FULL_LABELMAP_VOLUME_ID}_${segVersion}`
+        : `${SEG_FULL_VOLUME_ID}_${segVersion}`;
+      const selectedLabelmapVolumeId = `${SEG_SELECTED_LABELMAP_VOLUME_ID}_${segVersion}`;
+      const segmentationId = `${SEGMENTATION_ID}_${segVersion}`;
 
       // Base CT volume.
       const baseVolume = await volumeLoader.createAndCacheVolume(currentCtVolumeId, { imageIds });
@@ -332,12 +561,12 @@ export default function EducationLearningPage() {
       if (segMaskFiles.length) {
         const fullLabelmap = await volumeLoader.createAndCacheDerivedLabelmapVolume(
           currentCtVolumeId,
-          { volumeId: SEG_FULL_LABELMAP_VOLUME_ID }
+          { volumeId: fullSegVolumeId }
         );
         await fullLabelmap.load?.();
         const fullDims = getDimensions(fullLabelmap);
         if (!fullDims) {
-          throw new Error("Nepodarilo sa nacitat labelmap data pre masky.");
+          throw new Error("Failed to load labelmap data for masks.");
         }
 
         // Write to a local buffer; commit with setCompleteScalarDataArray at the end.
@@ -407,19 +636,19 @@ export default function EducationLearningPage() {
         }
 
         if (!appliedCount) {
-          throw new Error("Nepodarilo sa naplnit labelmap z mask suborov.");
+          throw new Error("Failed to populate labelmap from mask files.");
         }
 
         if (unknownFiles.length || mismatchedFiles.length || invalidFiles.length) {
           const parts = [] as string[];
-          if (unknownFiles.length) parts.push(`nezname masky: ${unknownFiles.slice(0, 4).join(", ")}`);
+          if (unknownFiles.length) parts.push(`unknown masks: ${unknownFiles.slice(0, 4).join(", ")}`);
           if (mismatchedFiles.length)
-            parts.push(`nesedia rozmery: ${mismatchedFiles.slice(0, 4).join(", ")}`);
+            parts.push(`dimension mismatch: ${mismatchedFiles.slice(0, 4).join(", ")}`);
           if (invalidFiles.length)
-            parts.push(`neplatny NIfTI: ${invalidFiles.slice(0, 4).join(", ")}`);
+            parts.push(`invalid NIfTI: ${invalidFiles.slice(0, 4).join(", ")}`);
           if (emptyMaskFiles.length)
-            parts.push(`prazdne masky: ${emptyMaskFiles.slice(0, 4).join(", ")}`);
-          setError(`Niektore masky sa nepodarilo nacitat (${parts.join("; ")}).`);
+            parts.push(`empty masks: ${emptyMaskFiles.slice(0, 4).join(", ")}`);
+          setInfo(`Some masks could not be loaded (${parts.join("; ")}).`);
         }
 
         // Commit the merged buffer to the labelmap's underlying slice images.
@@ -429,7 +658,7 @@ export default function EducationLearningPage() {
         fullSegVolumeRef.current = fullLabelmap;
       } else {
         // Full TotalSeg volume.
-        const fullSeg = await volumeLoader.createAndCacheVolume(SEG_FULL_VOLUME_ID, {
+        const fullSeg = await volumeLoader.createAndCacheVolume(fullSegVolumeId, {
           imageIds: segImageIds,
         });
         await fullSeg.load();
@@ -442,7 +671,7 @@ export default function EducationLearningPage() {
         const segDims = getDimensions(segVol);
         const segData = getScalarData(segVol);
         if (!segVol || !segDims || !segData) {
-          throw new Error("Segmentation data sa nepodarilo precitat.");
+          throw new Error("Failed to read segmentation data.");
         }
 
         if (
@@ -452,7 +681,7 @@ export default function EducationLearningPage() {
             segDims[2] !== baseDims[2])
         ) {
           throw new Error(
-            `Segmentation rozmery nesedia s CT (CT ${baseDims.join("x")} vs SEG ${segDims.join("x")}).`
+            `Segmentation dimensions mismatch with Dicom (Dicom ${baseDims.join("x")} vs SEG ${segDims.join("x")}).`
           );
         }
 
@@ -463,30 +692,30 @@ export default function EducationLearningPage() {
         const { hasNonZero, min, max } = await inspectSegmentationData(segData);
 
         if (!segMaskFiles.length && (!hasNonZero || !isFinite(min) || !isFinite(max))) {
-          throw new Error("Segmentation neobsahuje ziadne nenulove labely.");
+          throw new Error("Segmentation contains no non-zero labels.");
         }
       } catch (e: any) {
-        throw new Error(e?.message ?? "Segmentation data nevyhovuju.");
+        throw new Error(e?.message ?? "Segmentation data is invalid.");
       }
 
       // Derived labelmap overlay.
       const derived = await volumeLoader.createAndCacheDerivedLabelmapVolume(currentCtVolumeId, {
-        volumeId: SEG_SELECTED_LABELMAP_VOLUME_ID,
+        volumeId: selectedLabelmapVolumeId,
       });
       await derived.load?.();
       derivedLabelmapVolumeRef.current = derived;
 
       if (cancelled) return;
 
-      // Zaregistruj segmentation (labelmap representation).
+      // Register segmentation (labelmap representation).
       await segmentation.addSegmentations(
         [
         {
-          segmentationId: SEGMENTATION_ID,
+          segmentationId,
           representation: {
             type: csToolsEnums.SegmentationRepresentations.Labelmap,
             data: {
-              volumeId: SEG_SELECTED_LABELMAP_VOLUME_ID,
+              volumeId: selectedLabelmapVolumeId,
             },
           },
         },
@@ -508,30 +737,30 @@ export default function EducationLearningPage() {
 
       const re = await waitForViewports();
       if (!re) {
-        throw new Error("Viewporty nie su pripravene pre segmentation overlay.");
+        throw new Error("Viewports are not ready for segmentation overlay.");
       }
 
       const LABELMAP = csToolsEnums.SegmentationRepresentations.Labelmap;
 
-      // Pridaj overlay do všetkých viewportov (vrátane 3D).
+      // Add overlay to all viewports (including 3D).
       for (const vpId of viewportIds) {
         try {
           try {
-            segmentation.removeLabelmapRepresentation?.(vpId, SEGMENTATION_ID, true);
+            segmentation.removeLabelmapRepresentation?.(vpId, segmentationId, true);
           } catch {
           }
 
           if (segmentation.addLabelmapRepresentationToViewport) {
             await segmentation.addLabelmapRepresentationToViewport(vpId, [
               {
-                segmentationId: SEGMENTATION_ID,
+                segmentationId,
                 type: LABELMAP,
               },
             ]);
           } else {
             await segmentation.addSegmentationRepresentations(vpId, [
               {
-                segmentationId: SEGMENTATION_ID,
+                segmentationId,
                 type: LABELMAP,
               },
             ]);
@@ -540,23 +769,23 @@ export default function EducationLearningPage() {
           try {
             segmentation.activeSegmentation?.setActiveSegmentation?.(
               vpId,
-              SEGMENTATION_ID
+              segmentationId
             );
           } catch {
           }
         } catch {
-          throw new Error("Nepodarilo sa pripojit segmentation overlay k viewportu.");
+          throw new Error("Failed to attach segmentation overlay to viewport.");
         }
       }
 
-      activeSegmentationIdRef.current = SEGMENTATION_ID;
+      activeSegmentationIdRef.current = segmentationId;
 
       try {
-        segmentation.segmentIndex?.setActiveSegmentIndex?.(SEGMENTATION_ID, 1);
+        segmentation.segmentIndex?.setActiveSegmentIndex?.(segmentationId, 1);
       } catch {
       }
 
-      // Default: vypni všetko, čakáme na výber.
+      // Default: disable all, waiting for selection.
       try {
         const d = getScalarData(derivedLabelmapVolumeRef.current);
         if (d) d.fill(0);
@@ -565,7 +794,7 @@ export default function EducationLearningPage() {
 
       try {
         segmentation.triggerSegmentationEvents?.triggerSegmentationDataModified?.(
-          SEGMENTATION_ID
+          segmentationId
         );
       } catch {
       }
@@ -575,10 +804,15 @@ export default function EducationLearningPage() {
         re?.renderViewports?.(viewportIds);
       } catch {
       }
+
+      // If user already selected an organ while overlay was initializing,
+      // apply it once more now that derived labelmap is ready.
+      await applyLabelToOverlay(selectedLabel);
     };
 
     void init().catch((e) => {
-      setError(e?.message ?? "Chyba pri inicializácii segmentation overlay.");
+      setInfo(null);
+      setError(e?.message ?? "Error initializing segmentation overlay.");
     });
 
     return () => {
@@ -617,8 +851,10 @@ export default function EducationLearningPage() {
       derived.voxelManager?.setCompleteScalarDataArray?.(derivedBuffer);
 
       try {
+        const activeSegmentationId = activeSegmentationIdRef.current;
+        if (!activeSegmentationId) return;
         segmentation.triggerSegmentationEvents?.triggerSegmentationDataModified?.(
-          SEGMENTATION_ID
+          activeSegmentationId
         );
       } catch {
       }
@@ -632,13 +868,13 @@ export default function EducationLearningPage() {
     }
   };
 
-  // Keď zmeníš label alebo režim, prepočítaj overlay.
+  // When label or mode changes, recompute overlay.
   useEffect(() => {
     if (!segImageIds.length && !segMaskFiles.length) return;
     void applyLabelToOverlay(selectedLabel);
   }, [selectedLabel, pickMode, segMaskFiles.length, segImageIds.length]);
 
-  // Klik do viewportu: nájdi label v full segmentation a nastav ho.
+  // Click in viewport: find label in full segmentation and set it.
   useEffect(() => {
     if (!renderingEngineId) return;
     const re = getRenderingEngine(renderingEngineId);
@@ -696,7 +932,9 @@ export default function EducationLearningPage() {
   }, [activeViewportId, renderingEngineId, segImageIds, toolset.renderingEngineId, viewports]);
 
   const selectedLabelName =
-    selectedLabel != null ? TOTALSEG_LABELS[selectedLabel] ?? `label_${selectedLabel}` : null;
+    selectedLabel != null
+      ? TOTALSEG_LABELS_LATIN[selectedLabel] ?? TOTALSEG_LABELS[selectedLabel] ?? `label_${selectedLabel}`
+      : null;
 
   return (
     <div
@@ -708,12 +946,9 @@ export default function EducationLearningPage() {
           <div>
             <div className="text-sm font-semibold text-zinc-50">Education. Learning</div>
             <div className="mt-1 text-xs text-zinc-400">
-              CT + TotalSegmentator overlay. Vyber orgán, alebo klikni priamo do obrazu.
+              Dicom + TotalSegmentator overlay. Select organ, or click directly on the image.
             </div>
           </div>
-          <span className="rounded-md border border-white/10 bg-black/20 px-2 py-1 text-[11px] text-zinc-300">
-            Demo
-          </span>
         </div>
 
         {error ? (
@@ -722,15 +957,21 @@ export default function EducationLearningPage() {
           </div>
         ) : null}
 
+        {!error && info ? (
+          <div className="mt-4 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-sm text-sky-200">
+            {info}
+          </div>
+        ) : null}
+
         <div className="mt-5 flex flex-col gap-3">
-          <div className="text-xs font-semibold text-zinc-300">CT dataset</div>
+          <div className="text-xs font-semibold text-zinc-300">dataset</div>
 
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btn} onClick={loadDemoCt} disabled={isLoadingCt}>
-              Načítať CT demo
+              Load DICOM demo
             </button>
             <label className={btn}>
-              Nahrať CT (.zip/.dcm/.nii/.nii.gz)
+              Upload dataset (.zip/.dcm/.nii/.nii.gz)
               <input
                 type="file"
                 accept=".zip,.dcm,.nii,.nii.gz,application/zip,application/gzip,application/octet-stream"
@@ -743,13 +984,9 @@ export default function EducationLearningPage() {
             </label>
           </div>
 
-          <div className="mt-1 text-xs text-zinc-400">
-            Zabudované validné demo: <span className="font-mono">public/learning/case01/ct.nii.gz</span>
-          </div>
-
           {seriesList.length > 1 ? (
             <div>
-              <div className="mt-2 text-xs text-zinc-400">Séria</div>
+              <div className="mt-2 text-xs text-zinc-400">Series</div>
               <select
                 className={field}
                 value={selectedSeries?.seriesInstanceUid ?? ""}
@@ -779,14 +1016,16 @@ export default function EducationLearningPage() {
             <button
               type="button"
               className={btn}
-              onClick={loadDemoSeg}
+              onClick={() => {
+                void loadAllDemoSegmentations();
+              }}
               disabled={!imageIds.length || isLoadingSeg}
-              title={!imageIds.length ? "Najprv načítaj CT" : ""}
+              title={!imageIds.length ? "First load Dicom" : ""}
             >
-              Načítať seg demo
+              Load all segmentation demo
             </button>
             <label className={btn}>
-              Nahrať seg (.nii/.nii.gz)
+              Upload segmentation (.nii/.nii.gz)
               <input
                 type="file"
                 multiple
@@ -800,14 +1039,11 @@ export default function EducationLearningPage() {
             </label>
           </div>
 
-          <div className="mt-1 text-xs text-zinc-400">
-            Ak máš multi-label NIfTI (jediný súbor s indexami), toto je presne ono.
-          </div>
         </div>
 
         <div className="mt-6 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
-            <div className="text-xs font-semibold text-zinc-300">Výber orgánu</div>
+            <div className="text-xs font-semibold text-zinc-300">Select organ</div>
             <div className="flex items-center gap-2 text-xs text-zinc-300">
               <label className="inline-flex items-center gap-2">
                 <input
@@ -816,7 +1052,7 @@ export default function EducationLearningPage() {
                   checked={pickMode === "single"}
                   onChange={() => setPickMode("single")}
                 />
-                Iba vybraný
+                If selected
               </label>
               <label className="inline-flex items-center gap-2">
                 <input
@@ -825,17 +1061,17 @@ export default function EducationLearningPage() {
                   checked={pickMode === "all"}
                   onChange={() => setPickMode("all")}
                 />
-                Všetko
+                All
               </label>
             </div>
           </div>
 
           <input
             className={field}
-            placeholder="Hľadaj (napr. liver, heart, 51)"
+            placeholder="Search (e.g. liver, heart, 51)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            disabled={!hasSegmentation}
+            disabled={!imageIds.length}
           />
 
           <div className="max-h-[42vh] overflow-auto rounded-xl border border-white/10 bg-black/10">
@@ -849,8 +1085,10 @@ export default function EducationLearningPage() {
                     "w-full px-3 py-2 text-left text-sm transition border-b border-white/5 last:border-b-0 " +
                     (active ? "bg-white/[0.10]" : "hover:bg-white/[0.06]")
                   }
-                  onClick={() => setSelectedLabel(o.id)}
-                  disabled={!hasSegmentation}
+                  onClick={() => {
+                    void onSelectOrgan(o.id);
+                  }}
+                  disabled={!imageIds.length || isLoadingSeg}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-zinc-100">{o.name}</div>
@@ -862,11 +1100,11 @@ export default function EducationLearningPage() {
           </div>
 
           <div className="text-xs text-zinc-400">
-            Aktívne: {selectedLabelName ?? "nič"}
+            Active: {selectedLabelName ?? "none"}
           </div>
 
           <div className="text-xs text-zinc-400">
-            Zabudované validné demo: <span className="font-mono">public/learning/case01/seg_multilabel.nii.gz</span>
+            Built-in valid demo: <span className="font-mono">public/learning/s0042/segmentations/*.nii.gz</span>
           </div>
         </div>
       </div>
@@ -878,7 +1116,7 @@ export default function EducationLearningPage() {
       <div className="h-full min-h-0">
         {!imageIds.length ? (
           <div className="h-full flex items-center justify-center text-sm text-zinc-400">
-            Najprv načítaj CT. Potom môžeš pridať TotalSegmentator segmentation.
+            First load Dicom. Then you can add TotalSegmentator segmentation.
           </div>
         ) : (
           <TestingViewer

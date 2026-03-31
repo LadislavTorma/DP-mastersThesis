@@ -22,47 +22,43 @@ export default function SegmentationHintPanel({
   return (
     <>
       <div className={helpSectionClass + " grid gap-2"}>
-        <div className="font-semibold text-zinc-100">Zadanie</div>
+        <div className="font-semibold text-zinc-100">Assignment</div>
         <div className="text-sm text-zinc-200 leading-relaxed">
-          Segmentuj rovnakú anatomickú štruktúru, ktorá bola použitá v referencii.
+          Segment the same anatomical structure that was used in the reference.
         </div>
         <div className="text-sm text-zinc-300 leading-relaxed">
-          Začni v reze, kde je štruktúra najlepšie viditeľná, a postupne ju uzavri aj v susedných rezoch.
+          Start in the slice where the structure is most visible, then close it gradually in neighboring slices.
         </div>
       </div>
 
       <div className={helpSectionClass + " grid gap-2"}>
-        <div className="font-semibold text-zinc-100">Odporucanie</div>
+        <div className="font-semibold text-zinc-100">Recommendation</div>
         <div className="text-sm text-zinc-200">
           <span className="font-semibold text-zinc-100">Tool:</span> {activeTask.requiredToolKey}
         </div>
         {refForActive ? (
           <>
             <div className="text-sm text-zinc-200">
-              <span className="font-semibold text-zinc-100">Referencia:</span> ulozena
+              <span className="font-semibold text-zinc-100">Reference:</span> saved
             </div>
             <div className="text-sm text-zinc-300">
-              Cieľový objem je približne {refForActive.voxelCount} voxelov.
+              Target volume is approximately {refForActive.voxelCount} voxels.
             </div>
           </>
         ) : (
           <div className="text-sm text-zinc-200">
-            <span className="font-semibold text-zinc-100">Referencia:</span> chyba
+            <span className="font-semibold text-zinc-100">Reference:</span> missing
           </div>
         )}
       </div>
 
       <div className={helpSectionClass + " grid gap-2"}>
-        <div className="font-semibold text-zinc-100">Hodnotenie</div>
+        <div className="font-semibold text-zinc-100">Evaluation</div>
         <div className="text-sm text-zinc-200 leading-relaxed">
-          Porovnava sa pocet voxelov a poloha centroidu segmentacie.
+          Voxel count and segmentation centroid position are compared.
         </div>
-        <div className="text-sm text-zinc-200">
-          Tolerancia objemu: ±{volumeTolerancePct}%
-        </div>
-        <div className="text-sm text-zinc-200">
-          Tolerancia centroidu: ±{centroidToleranceMm} mm
-        </div>
+        <div className="text-sm text-zinc-200">Volume tolerance: ±{volumeTolerancePct}%</div>
+        <div className="text-sm text-zinc-200">Centroid tolerance: ±{centroidToleranceMm} mm</div>
       </div>
     </>
   );

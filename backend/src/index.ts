@@ -5,6 +5,7 @@ import { env } from "./config.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { testsRouter } from "./modules/tests/tests.routes.js";
 import { studentsRouter } from "./modules/students/students.routes.js";
+import { referencesRouter } from "./modules/references/references.routes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requireAuth } from "./middleware/auth.js";
 import { prisma } from "./lib/prisma.js";
@@ -17,7 +18,8 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: "1mb" }));
+// Reference payloads can include composite screenshots (base64), so keep a higher body limit.
+app.use(express.json({ limit: "20mb" }));
 app.use(cookieParser());
 
 app.get("/health", (_req, res) => {
@@ -49,6 +51,7 @@ app.get("/me", requireAuth, async (req, res, next) => {
 app.use("/auth", authRouter);
 app.use("/tests", testsRouter);
 app.use("/students", studentsRouter);
+app.use("/references", referencesRouter);
 
 app.use(errorHandler);
 

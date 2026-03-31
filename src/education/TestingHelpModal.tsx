@@ -18,7 +18,7 @@ export default function TestingHelpModal({
   subtitle,
   body,
   onClose,
-  closeLabel = "Zavrieť",
+  closeLabel = "Close",
 }: TestingHelpModalProps) {
   if (!open) return null;
 

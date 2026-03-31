@@ -104,7 +104,7 @@ export const volumeViewportTools: Tool[] = [
     label: "Mpr Lines",
     tooltype: "active",
     options: {
-      // Nechávame Primary pre Brush; MPR lines ovládanie dáme na Shift+Primary.
+      // Keep Primary for Brush; use Shift+Primary for MPR lines control.
       bindings: [
         {
           mouseButton: MouseBindings.Primary,

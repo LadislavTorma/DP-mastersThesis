@@ -94,7 +94,7 @@ async function downloadFilesFromUrls(fileUrls: string[]): Promise<File[]> {
       const fetchedFiles = await fetchFiles(fileUrl);
       files.push(...fetchedFiles);
     } catch {
-      // ignoruj fail jednotlivého súboru
+      // Ignore failure of an individual file.
     }
   }
 

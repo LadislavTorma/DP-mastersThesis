@@ -10,11 +10,11 @@ import type { TestingToolset } from "../core/TestingViewer";
 import { extractCandidate, type MeasurementCandidate } from "./measuringCandidate";
 import { normalizeOrientationKey, ORIENTATION_COLORS } from "../core/orientationUtils";
 
-// IDs pre Cornerstone: musia byť konzistentné naprieč viewer kódom.
+// Cornerstone IDs must stay consistent across viewer code.
 export const MEASURING_RENDERING_ENGINE_ID = "myRenderingEngine";
 export const MEASURING_VOLUME_ID = "cornerstoneStreamingImageVolume:measuringVolume";
 
-// Tool group pre MPR (volume) s MPR lines + meracie nástroje.
+// Tool group for MPR (volume) with MPR lines + measuring tools.
 export const MEASURING_VOLUME_TOOLGROUP = {
   toolGroupId: "MEASURING_VOLUME_TOOLGROUP",
   tools: [

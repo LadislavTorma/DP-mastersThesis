@@ -75,14 +75,14 @@ export default function Viewport({
   const applyPresetToViewport = (vp: any, preset: string) => {
     if (!vp || !preset) return;
 
-    // 1) Skús natívny preset, ak ho vp podporuje
+    // 1) Try native preset, if the viewport supports it
     try {
       vp.setProperties?.({ preset });
       return;
     } catch {
     }
 
-    // 2) Fallback na VOI podľa mapy
+    // 2) Fallback to VOI from the preset map
     const p = CT_PRESETS[preset];
     if (!p) return;
 
@@ -156,10 +156,10 @@ export default function Viewport({
       const maybePromise = vp.setStack(imageIds, idx);
       await Promise.resolve(maybePromise);
 
-      // Render aby bol image pripravený
+      // Render so the image is ready
       vp.render();
 
-      // Fit to screen, rieši bodku
+      // Fit to screen
       vp.resetCamera();
       vp.render();
 

@@ -2,7 +2,10 @@ import { useState } from "react";
 
 import type { MprTask, MprTestDefinition } from "./mprConfig";
 import type { MprReferenceEntry } from "./mprStorage";
-import { loadMprReferences, saveMprReference } from "./mprStorage";
+import {
+  loadMprReferencesFromCache,
+  saveMprReference,
+} from "./mprStorage";
 import { normalDiffDeg, originDiffMm } from "../measuring/mpr";
 
 export type StepStatus = "todo" | "inProgress" | "submitted";
@@ -97,7 +100,7 @@ export function useMprSession(params: {
     };
   };
 
-  const saveRef = (acceptedDeviation?: {
+  const saveRef = async (acceptedDeviation?: {
     mprOriginToleranceMm?: number;
     mprNormalToleranceDeg?: number;
     referenceCompositeDataUrl?: string;
@@ -108,24 +111,29 @@ export function useMprSession(params: {
       return;
     }
 
-    saveMprReference(test.testId, activeCaseId, activeTaskId, {
-      viewportId: captured.viewportId,
-      viewportOrientation: captured.viewportOrientation,
-      mprOriginToleranceMm:
-        typeof acceptedDeviation?.mprOriginToleranceMm === "number"
-          ? acceptedDeviation.mprOriginToleranceMm
-          : activeTask.mprOriginToleranceMm,
-      mprNormalToleranceDeg:
-        typeof acceptedDeviation?.mprNormalToleranceDeg === "number"
-          ? acceptedDeviation.mprNormalToleranceDeg
-          : activeTask.mprNormalToleranceDeg,
-      referenceCompositeDataUrl: acceptedDeviation?.referenceCompositeDataUrl,
-      mprPlanes: captured.mprPlanes,
-      viewportCameras: captured.viewportCameras,
-    });
-    setRefs(loadMprReferences(test.testId));
-    setCandidate(captured);
-    onError(null);
+    try {
+      await saveMprReference(test.testId, activeCaseId, activeTaskId, {
+        viewportId: captured.viewportId,
+        viewportOrientation: captured.viewportOrientation,
+        mprOriginToleranceMm:
+          typeof acceptedDeviation?.mprOriginToleranceMm === "number"
+            ? acceptedDeviation.mprOriginToleranceMm
+            : activeTask.mprOriginToleranceMm,
+        mprNormalToleranceDeg:
+          typeof acceptedDeviation?.mprNormalToleranceDeg === "number"
+            ? acceptedDeviation.mprNormalToleranceDeg
+            : activeTask.mprNormalToleranceDeg,
+        referenceCompositeDataUrl: acceptedDeviation?.referenceCompositeDataUrl,
+        mprPlanes: captured.mprPlanes,
+        viewportCameras: captured.viewportCameras,
+      });
+      setRefs(loadMprReferencesFromCache(test.testId));
+      setCandidate(captured);
+      onError(null);
+    } catch (error) {
+      setRefs(loadMprReferencesFromCache(test.testId));
+      onError(error instanceof Error ? error.message : "Failed to save reference.");
+    }
   };
 
   const submit = () => {
@@ -135,7 +143,7 @@ export function useMprSession(params: {
       return;
     }
 
-    const latestRefs = loadMprReferences(test.testId);
+    const latestRefs = loadMprReferencesFromCache(test.testId);
     const ref = latestRefs?.[activeCaseId]?.[activeTaskId];
 
     if (!ref && !author) {

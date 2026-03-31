@@ -744,7 +744,9 @@ export default function TestingMprPage() {
   const uiError = error ?? dataset.error ?? submitError ?? null;
 
   useEffect(() => {
-    setRefs(loadMprReferences(MPR_TEST.testId));
+    void (async () => {
+      setRefs(await loadMprReferences(MPR_TEST.testId));
+    })();
   }, []);
 
   useEffect(() => {
@@ -870,7 +872,7 @@ export default function TestingMprPage() {
 
   const handleSaveReference = useCallback(async () => {
     const referenceComposite = await buildMprComposite();
-    saveRef({
+    await saveRef({
       mprOriginToleranceMm: acceptedMprOriginToleranceMm,
       mprNormalToleranceDeg: acceptedMprNormalToleranceDeg,
       referenceCompositeDataUrl: referenceComposite?.dataUrl,
@@ -935,7 +937,7 @@ export default function TestingMprPage() {
   ]);
 
   const handleSubmit = async () => {
-    submit();
+    await submit();
     const screenshots = await buildResultScreenshots();
     setResultScreenshots(screenshots);
   };
@@ -1088,7 +1090,9 @@ export default function TestingMprPage() {
                   </button>
                   <button
                     className={testingBtnClassName}
-                    onClick={() => downloadMprReferences(MPR_TEST.testId)}
+                    onClick={() => {
+                      void downloadMprReferences(MPR_TEST.testId);
+                    }}
                     disabled={isLoading}
                   >
                     Export JSON
@@ -1109,7 +1113,7 @@ export default function TestingMprPage() {
                         if (!f) return;
                         try {
                           await importMprReferencesFile(MPR_TEST.testId, f);
-                          setRefs(loadMprReferences(MPR_TEST.testId));
+                          setRefs(await loadMprReferences(MPR_TEST.testId));
                           setError(null);
                         } catch (err: any) {
                           setError(err?.message ?? "Failed to import JSON.");
@@ -1120,8 +1124,10 @@ export default function TestingMprPage() {
                   <button
                     className={testingBtnClassName}
                     onClick={() => {
-                      clearMprReferences(MPR_TEST.testId);
-                      setRefs(loadMprReferences(MPR_TEST.testId));
+                      void (async () => {
+                        await clearMprReferences(MPR_TEST.testId);
+                        setRefs(await loadMprReferences(MPR_TEST.testId));
+                      })();
                     }}
                     disabled={isLoading}
                   >

@@ -2,7 +2,7 @@ import { Enums } from "@cornerstonejs/core";
 import { defaultToolGroups } from "../DCMviewer/DefaultToolGroups";
 import type { ViewportConfig } from "../DCMviewer/ViewportLayoutTypes";
 
-// Hybrid layout: veľký stack + tri malé MPR rezy (bez 3D)
+// Hybrid layout: large stack + three small MPR slices (without 3D)
 export const stackMprLayout: ViewportConfig[] = [
   {
     id: "STACK_MAIN",

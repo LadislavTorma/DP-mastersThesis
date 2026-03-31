@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activateTool, isToolActive } from "./ToolService";
 import { utilities } from "@cornerstonejs/tools";
+import { useActiveToolSync } from "../../education/toolbars/useActiveToolSync";
 import {
   FaAdjust,
   FaArrowsAltV,
@@ -37,6 +38,8 @@ export function Toolbar({
   getActiveViewportElement?: () => HTMLDivElement | null;
   cineEnabled?: boolean;
 }) {
+  useActiveToolSync(toolGroupId);
+
   const btnBase =
     "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition";
 
@@ -189,66 +192,62 @@ export function Toolbar({
 
   return (
     <div className="flex flex-col items-center gap-2">
-      <div className="relative" ref={presetRef}>
-        <button
-          type="button"
-          onClick={() => {
-            if (!presetEnabled) return;
-            setOpenPreset((v) => !v);
-          }}
-          disabled={!presetEnabled}
-          className={openPreset || preset !== "default" ? btnActive : btnBase}
-          aria-haspopup="menu"
-          aria-expanded={openPreset}
-          aria-label="Preset"
-          title={
-            presetEnabled
-              ? "Preset (iba 3D viewport)"
-              : "Preset je dostupny iba v layoute s 3D viewportom"
-          }
-          ref={presetBtnRef}
-        >
-          <FaPalette className="h-4 w-4" />
-        </button>
-
-        {openPreset && presetEnabled && (
-          <div
-            role="menu"
-            ref={presetMenuRef}
-            className="fixed z-50 min-w-40 rounded-2xl border border-white/10 bg-[#0b0b0d]/95 shadow-xl shadow-black/60 backdrop-blur p-1 max-h-[calc(100vh-16px)] overflow-auto"
-            style={{
-              top: presetMenuPos?.top ?? 8,
-              left: presetMenuPos?.left ?? 8,
+      {presetEnabled ? (
+        <div className="relative" ref={presetRef}>
+          <button
+            type="button"
+            onClick={() => {
+              setOpenPreset((v) => !v);
             }}
+            className={openPreset || preset !== "default" ? btnActive : btnBase}
+            aria-haspopup="menu"
+            aria-expanded={openPreset}
+            aria-label="Preset"
+            title="Preset (3D viewport only)"
+            ref={presetBtnRef}
           >
-            {presets.map((p) => {
-              const active = p.key === preset;
-              return (
-                <button
-                  key={p.key}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onChangePreset(p.key);
-                    setOpenPreset(false);
-                  }}
-                  className={
-                    "w-full px-3 py-2 rounded-xl text-left text-sm flex items-center gap-2 transition " +
-                    (active
-                      ? "bg-white/[0.10] ring-1 ring-emerald-400/30"
-                      : "hover:bg-white/[0.06]")
-                  }
-                >
-                  <span className="w-4 inline-flex justify-center">
-                    {active ? <FaCheck className="h-3 w-3" /> : null}
-                  </span>
-                  <span className={active ? "text-zinc-50" : "text-zinc-200"}>{p.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+            <FaPalette className="h-4 w-4" />
+          </button>
+
+          {openPreset && (
+            <div
+              role="menu"
+              ref={presetMenuRef}
+              className="fixed z-50 min-w-40 rounded-2xl border border-white/10 bg-[#0b0b0d]/95 shadow-xl shadow-black/60 backdrop-blur p-1 max-h-[calc(100vh-16px)] overflow-auto"
+              style={{
+                top: presetMenuPos?.top ?? 8,
+                left: presetMenuPos?.left ?? 8,
+              }}
+            >
+              {presets.map((p) => {
+                const active = p.key === preset;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onChangePreset(p.key);
+                      setOpenPreset(false);
+                    }}
+                    className={
+                      "w-full px-3 py-2 rounded-xl text-left text-sm flex items-center gap-2 transition " +
+                      (active
+                        ? "bg-white/[0.10] ring-1 ring-emerald-400/30"
+                        : "hover:bg-white/[0.06]")
+                    }
+                  >
+                    <span className="w-4 inline-flex justify-center">
+                      {active ? <FaCheck className="h-3 w-3" /> : null}
+                    </span>
+                    <span className={active ? "text-zinc-50" : "text-zinc-200"}>{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {tools.map((t) => {
         const active = isToolActive(toolGroupId, t.key);
@@ -268,35 +267,31 @@ export function Toolbar({
         );
       })}
 
-      <div className="mt-2 w-full">
-        <button
-          type="button"
-          onClick={toggleCine}
-          disabled={!cineEnabled}
-          className={
-            (cineOn ? btnActive : btnBase) +
-            " w-10 h-10 " +
-            (!cineEnabled ? " opacity-40 pointer-events-none" : "")
-          }
-          aria-label="Cine"
-          title="Cine"
-        >
-          {cineOn ? <FaPause className="h-4 w-4" /> : <FaPlay className="h-4 w-4" />}
-        </button>
+      {cineEnabled ? (
+        <div className="mt-2 w-full">
+          <button
+            type="button"
+            onClick={toggleCine}
+            className={(cineOn ? btnActive : btnBase) + " w-10 h-10 "}
+            aria-label="Cine"
+            title="Cine"
+          >
+            {cineOn ? <FaPause className="h-4 w-4" /> : <FaPlay className="h-4 w-4" />}
+          </button>
 
-        <div className="mt-2 flex flex-col items-center gap-1 text-xs opacity-80">
-          <span>FPS</span>
-          <input
-            type="number"
-            min={1}
-            max={100}
-            value={fps}
-            onChange={(e) => applyFps(Number(e.target.value))}
-            className="w-14 rounded-lg border border-white/10 bg-black/20 px-2 py-1 text-xs text-zinc-100 outline-none"
-            disabled={!cineEnabled}
-          />
+          <div className="mt-2 flex flex-col items-center gap-1 text-xs opacity-80">
+            <span>FPS</span>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={fps}
+              onChange={(e) => applyFps(Number(e.target.value))}
+              className="w-14 rounded-lg border border-white/10 bg-black/20 px-2 py-1 text-xs text-zinc-100 outline-none"
+            />
+          </div>
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }

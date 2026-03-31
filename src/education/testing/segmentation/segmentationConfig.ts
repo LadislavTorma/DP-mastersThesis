@@ -21,7 +21,7 @@ export type SegmentationTestDefinition = {
 export const SEGMENTATION_TEST: SegmentationTestDefinition = {
   testId: "segmentation_exam_1",
   title: "Segmentation test",
-  description: "3 ulohy, 3 dataset ZIPy. Hodnoti sa cista segmentacia.",
+  description: "3 tasks, 3 dataset ZIPs. Clean segmentation is evaluated.",
   cases: [
     {
       caseId: "step-1",
@@ -30,8 +30,8 @@ export const SEGMENTATION_TEST: SegmentationTestDefinition = {
       tasks: [
         {
           taskId: "s1",
-          title: "Segmentuj oblast (Step 1)",
-          hint: "Pouzi Brush/Eraser a vytvor segmentaciu v pozadovanej oblasti.",
+          title: "Segment area (Step 1)",
+          hint: "Use Brush/Eraser and create segmentation in the required area.",
           requiredToolKey: "SphereBrush",
           volumeTolerancePct: 15,
           centroidToleranceMm: 5,
@@ -45,8 +45,8 @@ export const SEGMENTATION_TEST: SegmentationTestDefinition = {
       tasks: [
         {
           taskId: "s2",
-          title: "Segmentuj oblast (Step 2)",
-          hint: "Uprav segmentaciu tak, aby pokryvala spravnu strukturu.",
+          title: "Segment area (Step 2)",
+          hint: "Adjust segmentation to cover the correct structure.",
           requiredToolKey: "SphereBrush",
           volumeTolerancePct: 15,
           centroidToleranceMm: 5,
@@ -60,8 +60,8 @@ export const SEGMENTATION_TEST: SegmentationTestDefinition = {
       tasks: [
         {
           taskId: "s3",
-          title: "Segmentuj oblast (Step 3)",
-          hint: "Dokonci segmentaciu a porovnaj s referenciou.",
+          title: "Segment area (Step 3)",
+          hint: "Finish segmentation and compare it with the reference.",
           requiredToolKey: "SphereBrush",
           volumeTolerancePct: 15,
           centroidToleranceMm: 5,

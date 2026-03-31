@@ -174,7 +174,9 @@ export default function TestingMeasuringPage() {
   const uiError = error ?? dataset.error ?? submitError ?? null;
 
   useEffect(() => {
-    setRefs(loadReferences(MEASURING_TEST));
+    void (async () => {
+      setRefs(await loadReferences(MEASURING_TEST));
+    })();
   }, []);
 
   useEffect(() => {
@@ -567,7 +569,9 @@ export default function TestingMeasuringPage() {
                   </button>
                   <button
                     className={testingBtnClassName}
-                    onClick={() => downloadReferencesJson(MEASURING_TEST)}
+                    onClick={() => {
+                      void downloadReferencesJson(MEASURING_TEST);
+                    }}
                     disabled={isLoading}
                   >
                     Export JSON
@@ -588,7 +592,7 @@ export default function TestingMeasuringPage() {
                         if (!f) return;
                         try {
                           await importReferencesJsonFile(MEASURING_TEST, f);
-                          setRefs(loadReferences(MEASURING_TEST));
+                          setRefs(await loadReferences(MEASURING_TEST));
                           setError(null);
                         } catch (err: any) {
                           setError(err?.message ?? "Failed to import JSON.");
@@ -599,8 +603,10 @@ export default function TestingMeasuringPage() {
                   <button
                     className={testingBtnClassName}
                     onClick={() => {
-                      clearReferences(MEASURING_TEST);
-                      setRefs(loadReferences(MEASURING_TEST));
+                      void (async () => {
+                        await clearReferences(MEASURING_TEST);
+                        setRefs(await loadReferences(MEASURING_TEST));
+                      })();
                     }}
                     disabled={isLoading}
                   >

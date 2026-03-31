@@ -64,6 +64,7 @@ export type MprPdfReportData = {
     message?: string;
     originToleranceMm: number;
     normalToleranceDeg: number;
+    toleranceLabel?: string;
   };
 };
 
@@ -103,7 +104,14 @@ function planeMetricSort(a: MprPdfPlaneMetric, b: MprPdfPlaneMetric) {
   return REPORT_VIEWPORT_ORDER.indexOf(a.viewportId as (typeof REPORT_VIEWPORT_ORDER)[number]) - REPORT_VIEWPORT_ORDER.indexOf(b.viewportId as (typeof REPORT_VIEWPORT_ORDER)[number]);
 }
 
-function drawRoundedPanel(doc: jsPDF, x: number, y: number, w: number, h: number, fill = COLORS.panel) {
+function drawRoundedPanel(
+  doc: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: readonly [number, number, number] = COLORS.panel
+) {
   setFill(doc, fill);
   setDraw(doc, COLORS.border);
   doc.roundedRect(x, y, w, h, 16, 16, "FD");
@@ -468,7 +476,15 @@ export async function renderMprPdfReport(doc: jsPDF, data: MprPdfReportData) {
     ["Result", data.status],
     ["Message", data.technical.message ?? "n/a"],
     ["Viewport", data.technical.viewportId ?? "n/a"],
-    ["Tolerance", `origin +/-${formatNumber(data.technical.originToleranceMm, 1, " mm")}, normal +/-${formatNumber(data.technical.normalToleranceDeg, 1, "°")}`],
+    [
+      "Tolerance",
+      data.technical.toleranceLabel ??
+        `origin +/-${formatNumber(data.technical.originToleranceMm, 1, " mm")}, normal +/-${formatNumber(
+          data.technical.normalToleranceDeg,
+          1,
+          "°"
+        )}`,
+    ],
   ];
 
   y = drawTechnicalTable(doc, margin, y, contentWidth, technicalRows);

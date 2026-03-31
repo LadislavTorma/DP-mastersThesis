@@ -68,8 +68,8 @@ describe("auth flow and role redirects", () => {
     renderAuthApp("/login");
 
     await userEvent.type(screen.getByLabelText("E-mail"), "student@example.com");
-    await userEvent.type(screen.getByLabelText("Heslo"), "password123");
-    await userEvent.click(screen.getByRole("button", { name: "Prihlásiť" }));
+    await userEvent.type(screen.getByLabelText("Password"), "password123");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     await waitFor(() => {
       expect(screen.getByText("StudentHome")).toBeInTheDocument();

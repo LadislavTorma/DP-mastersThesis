@@ -2,7 +2,10 @@ import { useState } from "react";
 
 import type { SegmentationTask, SegmentationTestDefinition } from "./segmentationConfig";
 import type { SegmentationReferenceEntry } from "./segmentationStorage";
-import { loadSegmentationReferences, saveSegmentationReference } from "./segmentationStorage";
+import {
+  loadSegmentationReferencesFromCache,
+  saveSegmentationReference,
+} from "./segmentationStorage";
 import type { SegmentationStats } from "./segmentationUtils";
 
 export type StepStatus = "todo" | "inProgress" | "submitted";
@@ -71,41 +74,46 @@ export function useSegmentationSession(params: {
     };
   };
 
-  const saveRef = (acceptedDeviation?: {
+  const saveRef = async (acceptedDeviation?: {
     acceptedVolumeTolerancePct?: number;
     acceptedCentroidToleranceMm?: number;
   }) => {
     const captured = candidate ?? captureCandidate();
     if (!captured || captured.voxelCount === 0) {
-      onError("Najprv sprav segmentaciu, potom Ulozit referenciu.");
+      onError("Create a segmentation first, then save reference.");
       return;
     }
 
-    saveSegmentationReference(test.testId, activeCaseId, activeTaskId, {
-      voxelCount: captured.voxelCount,
-      centroidMm: captured.centroidMm ?? null,
-      acceptedVolumeTolerancePct:
-        typeof acceptedDeviation?.acceptedVolumeTolerancePct === "number"
-          ? acceptedDeviation.acceptedVolumeTolerancePct
-          : activeTask.volumeTolerancePct,
-      acceptedCentroidToleranceMm:
-        typeof acceptedDeviation?.acceptedCentroidToleranceMm === "number"
-          ? acceptedDeviation.acceptedCentroidToleranceMm
-          : activeTask.centroidToleranceMm,
-    });
-    setRefs(loadSegmentationReferences(test.testId));
-    setCandidate(captured);
-    onError(null);
+    try {
+      await saveSegmentationReference(test.testId, activeCaseId, activeTaskId, {
+        voxelCount: captured.voxelCount,
+        centroidMm: captured.centroidMm ?? null,
+        acceptedVolumeTolerancePct:
+          typeof acceptedDeviation?.acceptedVolumeTolerancePct === "number"
+            ? acceptedDeviation.acceptedVolumeTolerancePct
+            : activeTask.volumeTolerancePct,
+        acceptedCentroidToleranceMm:
+          typeof acceptedDeviation?.acceptedCentroidToleranceMm === "number"
+            ? acceptedDeviation.acceptedCentroidToleranceMm
+            : activeTask.centroidToleranceMm,
+      });
+      setRefs(loadSegmentationReferencesFromCache(test.testId));
+      setCandidate(captured);
+      onError(null);
+    } catch (error) {
+      setRefs(loadSegmentationReferencesFromCache(test.testId));
+      onError(error instanceof Error ? error.message : "Failed to save reference.");
+    }
   };
 
   const submit = () => {
     const captured = candidate ?? captureCandidate();
     if (!captured || captured.voxelCount === 0) {
-      onError("Najprv sprav segmentaciu, potom Submit.");
+      onError("Create a segmentation first, then submit.");
       return;
     }
 
-    const latestRefs = loadSegmentationReferences(test.testId);
+    const latestRefs = loadSegmentationReferencesFromCache(test.testId);
     const ref = latestRefs?.[activeCaseId]?.[activeTaskId];
 
     if (!ref && !author) {
@@ -117,7 +125,7 @@ export function useSegmentationSession(params: {
             status: "submitted",
             tries: (prevStep.tries ?? 0) + 1,
             passed: false,
-            message: "Chyba referencia. Otvor ?author=1 a uloz referenciu.",
+            message: "Reference is missing. Open ?author=1 and save a reference.",
           },
         };
       });
@@ -146,14 +154,14 @@ export function useSegmentationSession(params: {
         volumeDiffPct = (Math.abs(ref.voxelCount - captured.voxelCount) / ref.voxelCount) * 100;
         if (volumeDiffPct > volumeTolerancePct) {
           passed = false;
-          message = "Objem segmentacie mimo tolerancie.";
+          message = "Segmentation volume is outside tolerance.";
         }
       }
 
       centroidDiffMm = distanceMm(ref.centroidMm, captured.centroidMm);
       if (centroidDiffMm !== null && centroidDiffMm > centroidToleranceMm) {
         passed = false;
-        message = "Centroid segmentacie mimo tolerancie.";
+        message = "Segmentation centroid is outside tolerance.";
       }
     }
 

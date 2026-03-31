@@ -2,7 +2,7 @@ import { Enums } from "@cornerstonejs/core";
 import { defaultToolGroups } from "./DefaultToolGroups";
 import type { ViewportConfig } from "./ViewportLayoutTypes";
 
-// Čisté 3D (jeden veľký 3D viewport)
+// Pure 3D (one large 3D viewport)
 export const volume3dLayout: ViewportConfig[] = [
   {
     id: "VOLUME_3D",

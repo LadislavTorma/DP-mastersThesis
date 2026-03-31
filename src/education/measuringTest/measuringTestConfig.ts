@@ -29,8 +29,8 @@ export type MeasuringTestDefinition = {
 };
 
 /**
- * Measuring test používa tie isté 3 ZIPy ako Segmentation testing stránka.
- * Ulož ich sem:
+ * Measuring test uses the same 3 ZIP files as the Segmentation testing page.
+ * Store them here:
  * public/education/segmentation/step1.zip
  * public/education/segmentation/step2.zip
  * public/education/segmentation/step3.zip

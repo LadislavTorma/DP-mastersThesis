@@ -2,7 +2,7 @@ import { Enums } from "@cornerstonejs/core";
 import { defaultToolGroups } from "../DCMviewer/DefaultToolGroups";
 import type { ViewportConfig } from "../DCMviewer/ViewportLayoutTypes";
 
-// 3× MPR bez 3D (tri ortho rezy vedľa seba)
+// 3x MPR without 3D (three orthographic slices side by side)
 export const mpr3Layout: ViewportConfig[] = [
   {
     id: "CT_AXIAL",

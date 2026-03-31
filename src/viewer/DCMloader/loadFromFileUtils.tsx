@@ -134,6 +134,15 @@ async function normalizeNiftiFileForLoader(file: File): Promise<File> {
     return file;
   }
 
+  // Some datasets are named *.nii.gz but contain raw NIfTI bytes (not gzip).
+  // In that case, skip decompression and pass it as .nii.
+  const head = await readHead(file, 8);
+  if (!isGzip(head)) {
+    return new File([await file.arrayBuffer()], file.name.replace(/\.gz$/i, ""), {
+      type: "application/octet-stream",
+    });
+  }
+
   if (typeof DecompressionStream === "undefined") {
     throw new Error(
       "This browser does not support DecompressionStream for uploaded .nii.gz files."

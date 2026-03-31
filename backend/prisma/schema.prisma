@@ -12,6 +12,12 @@ enum UserRole {
   PROFESSOR
 }
 
+enum ReferenceModule {
+  MEASURING
+  SEGMENTATION
+  MPR
+}
+
 model User {
   id            String         @id @default(cuid())
   email         String         @unique
@@ -24,6 +30,7 @@ model User {
   authoredTests Test[]         @relation("TestAuthor")
   attempts      TestAttempt[]
   refreshTokens RefreshToken[]
+  references    TestReference[]
 }
 
 model Test {
@@ -69,4 +76,21 @@ model RefreshToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model TestReference {
+  id              String          @id @default(cuid())
+  moduleType      ReferenceModule
+  testId          String
+  caseId          String
+  taskId          String
+  payloadJson     Json
+  createdByUserId String
+  createdByUser   User            @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@unique([moduleType, testId, caseId, taskId])
+  @@index([moduleType, testId])
+  @@index([createdByUserId])
 }

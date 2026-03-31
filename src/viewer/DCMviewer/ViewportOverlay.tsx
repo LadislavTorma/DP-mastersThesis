@@ -46,7 +46,7 @@ const getOverlayConfig = (viewportId: string) => {
 
   if (viewportId === "VOLUME_3D") {
     return {
-      title: "3D ORIENTÁCIA",
+      title: "3D ORIENTATION",
       titleClassName: "is3d",
       items: [] as LegendItem[],
     };

@@ -56,7 +56,7 @@ export default async function createImageIdsAndCacheMetaData({
         sopUidStr +
         "/frames/1";
 
-      cornerstoneDICOMImageLoader.wadors.metaDataManager.add(imageId, instanceMetaData);
+      cornerstoneDICOMImageLoader.wadors.metaDataManager.add(imageId, instanceMetaData as any);
       return imageId;
     })
     .filter((x): x is string => typeof x === "string" && x.length > 0);

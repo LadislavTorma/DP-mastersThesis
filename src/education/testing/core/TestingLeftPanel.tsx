@@ -71,7 +71,7 @@ export default function TestingLeftPanel({
       {alert ? <div className="mt-4">{alert}</div> : null}
 
       <div className="mt-5 grid gap-3">
-        <div className="text-xs font-semibold text-zinc-300">Úlohy</div>
+        <div className="text-xs font-semibold text-zinc-300">Tasks</div>
 
         <div className="grid gap-2">
           {cases.map((c, idx) => {

@@ -15,8 +15,9 @@ import {
   readViewportCameras,
   type ViewportCameraState,
 } from "./mpr";
-import { buildMeasuringImprovementHints, renderMeasuringPdfReport } from "./measuringPdfReport";
+import { buildMeasuringImprovementHints } from "./measuringPdfReport";
 import { jsPDF } from "jspdf";
+import { renderMprPdfReport } from "../mpr/mprPdfReport";
 
 const reportViewportOrder = [
   { viewportId: "CT_AXIAL", label: "Axial" },
@@ -488,18 +489,18 @@ export function useMeasuringViewerReport({
     return { yourSolutionUrl: assets.yourCompositeUrl, referenceSolutionUrl: assets.referenceCompositeUrl };
   }, [buildMeasuringReportAssets]);
 
-  const handleSubmit = useCallback(async (submit: () => void) => {
-    submit();
+  const handleSubmit = useCallback(async (submit: () => void | Promise<void>) => {
+    await submit();
     const screenshots = await buildResultScreenshots();
     setResultScreenshots(screenshots);
   }, [buildResultScreenshots]);
 
-  const handleSaveReference = useCallback(async (saveRef: (acceptedDeviation?: { acceptedTolerance?: number; acceptedLocationToleranceMm?: number; referenceCompositeDataUrl?: string }) => void, acceptedTolerance: number, acceptedLocationToleranceMm?: number) => {
+  const handleSaveReference = useCallback(async (saveRef: (acceptedDeviation?: { acceptedTolerance?: number; acceptedLocationToleranceMm?: number; referenceCompositeDataUrl?: string }) => void | Promise<void>, acceptedTolerance: number, acceptedLocationToleranceMm?: number) => {
     const referenceComposite = await (async () => {
       const snapshots = await captureViewportSnapshots();
       return buildCompositeFromSnapshots(snapshots);
     })();
-    saveRef({ acceptedTolerance, acceptedLocationToleranceMm, referenceCompositeDataUrl: referenceComposite?.dataUrl });
+    await saveRef({ acceptedTolerance, acceptedLocationToleranceMm, referenceCompositeDataUrl: referenceComposite?.dataUrl });
   }, [buildCompositeFromSnapshots, captureViewportSnapshots]);
 
   const applyReferencePlanes = useCallback(async () => {
@@ -583,19 +584,35 @@ export function useMeasuringViewerReport({
     const reportAssets = await buildMeasuringReportAssets();
     const doc = new jsPDF({ unit: "pt", format: "a4" });
 
-    await renderMeasuringPdfReport(doc, {
+    const mprLikePlaneMetrics = planeMetrics.map((plane) => {
+      const shiftScore =
+        typeof plane.shiftErrMm === "number" && typeof effectiveLocationToleranceMm === "number" && effectiveLocationToleranceMm > 0
+          ? Math.max(0, 100 - (plane.shiftErrMm / effectiveLocationToleranceMm) * 100)
+          : null;
+      const angleScore =
+        typeof plane.angleErrDeg === "number" && activeTaskTolerance > 0
+          ? Math.max(0, 100 - (plane.angleErrDeg / activeTaskTolerance) * 100)
+          : null;
+      const candidates = [shiftScore, angleScore].filter((value): value is number => typeof value === "number");
+
+      return {
+        ...plane,
+        scorePercent: candidates.length ? candidates.reduce((sum, value) => sum + value, 0) / candidates.length : null,
+      };
+    });
+
+    await renderMprPdfReport(doc, {
       title: "Measuring Test Result",
       subtitle: `${activeCaseTitle}. ${activeTaskTitle}`,
       status: stepResult.passed ? "PASS" : "FAIL",
-      score,
-      mainProblem: stepResult.passed ? "The measurement value and placement are within tolerance." : stepResult.message ?? "The submitted measurement does not match the reference.",
-      measuredValue: typeof cand.value === "number" ? `${cand.value.toFixed(2)} ${cand.unit}` : "n/a",
-      referenceValue: typeof ref.value === "number" ? `${ref.value.toFixed(2)} ${ref.unit}` : "n/a",
-      difference: diff !== null ? `${diff.toFixed(2)} ${cand.unit}` : "n/a",
-      locationSummary:
-        typeof locationDistance === "number" && typeof effectiveLocationToleranceMm === "number"
-          ? `Point distance ${locationDistance.toFixed(2)} mm (tol ${effectiveLocationToleranceMm} mm)`
-          : "No location check configured.",
+      overallScore: score,
+      mainProblem: stepResult.passed
+        ? "The measurement value and placement are within tolerance."
+        : stepResult.message ?? "The submitted measurement does not match the reference.",
+      biggestDeviation: diff !== null ? `${diff.toFixed(2)} ${cand.unit}` : "n/a",
+      weakestPlane: worstPlane?.label ?? "n/a",
+      maxRotationError: worstPlane?.angleErrDeg ?? null,
+      planeMetrics: mprLikePlaneMetrics,
       improvementHints: buildMeasuringImprovementHints({
         stepPassed: !!stepResult.passed,
         valueDiff: diff,
@@ -609,20 +626,25 @@ export function useMeasuringViewerReport({
         referenceSolutionTitle: "Reference solution",
         yourCompositeUrl: reportAssets?.yourCompositeUrl ?? resultScreenshots?.yourSolutionUrl,
         referenceCompositeUrl: reportAssets?.referenceCompositeUrl ?? resultScreenshots?.referenceSolutionUrl,
-        viewportPairs: reportAssets?.viewportPairs ?? reportViewportOrder.map((entry) => ({ viewportId: entry.viewportId, label: entry.label })),
+        viewportPairs:
+          reportAssets?.viewportPairs ??
+          reportViewportOrder.map((entry) => ({ viewportId: entry.viewportId, label: entry.label })),
       },
-      planeMetrics,
       technical: {
         testId,
         caseId: activeCaseId,
         taskId: activeTaskId,
         viewportId: activeViewportId ?? cand.viewportId,
-        toolKey: cand.toolKey,
-        message: stepResult.message,
-        valueToleranceLabel: `${activeTaskTolerance} ${activeTaskUnit}`,
-        locationToleranceLabel: typeof effectiveLocationToleranceMm === "number" ? `${effectiveLocationToleranceMm} mm` : "n/a",
-        measurementPoints: formatPoints(cand.pointsWorld),
-        referencePoints: formatPoints(ref.pointsWorld),
+        message:
+          stepResult.message ??
+          `Measured ${typeof cand.value === "number" ? `${cand.value.toFixed(2)} ${cand.unit}` : "n/a"}, ` +
+            `reference ${typeof ref.value === "number" ? `${ref.value.toFixed(2)} ${ref.unit}` : "n/a"}. ` +
+            `Points ${formatPoints(cand.pointsWorld)} vs ${formatPoints(ref.pointsWorld)}.`,
+        originToleranceMm: effectiveLocationToleranceMm ?? 0,
+        normalToleranceDeg: activeTaskTolerance,
+        toleranceLabel:
+          `value +/-${activeTaskTolerance} ${activeTaskUnit}` +
+          (typeof effectiveLocationToleranceMm === "number" ? `, location +/-${effectiveLocationToleranceMm} mm` : ""),
       },
     });
 

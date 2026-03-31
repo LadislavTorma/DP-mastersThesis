@@ -217,13 +217,13 @@ export function useDatasetLoader(params: {
 
         if (httpStatus < 200 || httpStatus >= 300) {
           throw new Error(
-            `Dataset sa nenašiel (${httpStatus}). Skontroluj, či existuje ${caseAssetPath} v public priečinku.`
+            `Dataset was not found (${httpStatus}). Check that ${caseAssetPath} exists in the public folder.`
           );
         }
 
         if (contentType.includes("text/html")) {
           throw new Error(
-            `Server vrátil HTML namiesto ZIPu (${url}). Skontroluj, či súbor existuje v public a či sa správne servuje.`
+            `Server returned HTML instead of ZIP (${url}). Check that the file exists in public and is served correctly.`
           );
         }
 
@@ -245,7 +245,7 @@ export function useDatasetLoader(params: {
       }
 
       if (!ids?.length) {
-        throw new Error("Dataset je prázdny alebo sa nedal spracovať.");
+        throw new Error("Dataset is empty or could not be processed.");
       }
 
       if (requestIdRef.current !== requestId) return;
@@ -255,7 +255,7 @@ export function useDatasetLoader(params: {
       if (e?.name === "AbortError") return;
       if (requestIdRef.current !== requestId) return;
       setStatus("error");
-      setError(e?.message ?? "Chyba pri načítaní datasetu.");
+      setError(e?.message ?? "Error while loading dataset.");
     } finally {
       if (requestIdRef.current === requestId) {
         abortRef.current = null;

@@ -30,14 +30,14 @@ export default function LoginPage() {
       await login(email.trim(), password);
       navigate("/", { replace: true });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Prihlásenie zlyhalo");
+      setFormError(err instanceof Error ? err.message : "Login failed");
     }
   };
 
   return (
     <div className={card}>
-      <h1 className="text-xl font-semibold text-zinc-100">Prihlásenie</h1>
-      <p className="mt-2 text-sm text-zinc-400">Použi konto študenta alebo profesora.</p>
+      <h1 className="text-xl font-semibold text-zinc-100">Sign in</h1>
+      <p className="mt-2 text-sm text-zinc-400">Use a student or professor account.</p>
 
       <form className="mt-5 grid gap-3" onSubmit={onSubmit}>
         <label className="grid gap-1 text-sm">
@@ -53,7 +53,7 @@ export default function LoginPage() {
         </label>
 
         <label className="grid gap-1 text-sm">
-          <span className="text-zinc-300">Heslo</span>
+          <span className="text-zinc-300">Password</span>
           <input
             className={field}
             type="password"
@@ -71,7 +71,7 @@ export default function LoginPage() {
         )}
 
         <button className={btn} type="submit" disabled={isLoading}>
-          {isLoading ? "Prihlasujem..." : "Prihlásiť"}
+          {isLoading ? "Signing in..." : "Sign in"}
         </button>
       </form>
     </div>

@@ -61,7 +61,7 @@ export default function TestingSegmentationToolbar({
 
       <button
         type="button"
-        title={disabled ? "Start the task to enable tools" : canUndo ? "Zmazat segmentaciu" : "Nie je co mazat"}
+        title={disabled ? "Start the task to enable tools" : canUndo ? "Delete segmentation" : "Nothing to delete"}
         className={toolbarBtnAction + (canUndo && !disabled ? "" : " opacity-40 cursor-not-allowed")}
         onClick={onUndoLast}
         disabled={!canUndo || disabled}
@@ -72,7 +72,7 @@ export default function TestingSegmentationToolbar({
 
       <button
         type="button"
-        title={disabled ? "Start the task to enable tools" : "Resetovat segmentaciu"}
+        title={disabled ? "Start the task to enable tools" : "Reset segmentation"}
         className={toolbarBtnDanger + (disabled ? " opacity-40 cursor-not-allowed" : "")}
         onClick={onResetAll}
         disabled={disabled}

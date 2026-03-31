@@ -82,7 +82,7 @@ export function extractCandidate(
   if (!finalToolKey) return null;
 
   if (expectedToolKey && finalToolKey !== expectedToolKey) {
-    // máme aktívnu úlohu, nechytaj iné tooly
+    // There is an active task, ignore other tools
     return null;
   }
 
@@ -99,7 +99,7 @@ export function extractCandidate(
     annotation?.data?.viewPlaneNormal;
   const viewportOrientation = orientationFromNormal(normal);
 
-  // Heuristiky podľa toolu
+  // Tool-specific heuristics
   if (finalToolKey === "Length") {
     const v = stats.length ?? stats.distance ?? stats.value;
     if (!Number.isFinite(Number(v))) return null;

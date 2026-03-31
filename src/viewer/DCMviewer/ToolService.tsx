@@ -2,6 +2,33 @@ import { ToolGroupManager } from "@cornerstonejs/tools";
 import type { Tool, ToolGroupInit } from "../DCMviewer/ToolTypes";
 import type { SetToolBindingsType } from "@cornerstonejs/tools/types";
 
+type ActiveToolListener = () => void;
+const activeToolListeners = new Map<string, Set<ActiveToolListener>>();
+
+function notifyActiveToolChanged(toolGroupId: string) {
+  const listeners = activeToolListeners.get(toolGroupId);
+  if (!listeners?.size) return;
+  listeners.forEach((listener) => listener());
+}
+
+export function subscribeActiveToolChanges(
+  toolGroupId: string,
+  listener: ActiveToolListener
+) {
+  const existing = activeToolListeners.get(toolGroupId) ?? new Set<ActiveToolListener>();
+  existing.add(listener);
+  activeToolListeners.set(toolGroupId, existing);
+
+  return () => {
+    const bucket = activeToolListeners.get(toolGroupId);
+    if (!bucket) return;
+    bucket.delete(listener);
+    if (!bucket.size) {
+      activeToolListeners.delete(toolGroupId);
+    }
+  };
+}
+
 export function createToolGroup({ toolGroupId, tools }: ToolGroupInit, volumeId: string) {
   const existing = ToolGroupManager.getToolGroup(toolGroupId);
   if (existing) return existing;
@@ -41,8 +68,9 @@ export function activateTool(toolGroupId: string, toolKey: string) {
   if (!toolGroup) return;
   try {
     toolGroup.setActivePrimaryTool(toolKey);
+    notifyActiveToolChanged(toolGroupId);
   } catch {
-    // Tool nemusí existovať v tomto toolGroup-e (napr. Brush v STACK toolgroup).
+    // Tool may not exist in this tool group (e.g., Brush in STACK toolgroup).
   }
 }
 
@@ -59,6 +87,7 @@ export function deactivateTool(toolGroupId: string, toolKey: string) {
 
   try {
     toolGroup.setToolPassive(toolKey);
+    notifyActiveToolChanged(toolGroupId);
   } catch {
     // ignore
   }

@@ -31,7 +31,7 @@ export default function ViewerPage() {
   const [selectedSeries, setSelectedSeries] = useState<SeriesRecord | null>(null);
   const [layoutKey, setLayoutKey] = useState<LayoutKey>("stack");
 
-  // Preset ovlada iba 3D viewport (VOLUME_3D).
+  // Preset controls only the 3D viewport (VOLUME_3D).
   const [volume3dPreset, setVolume3dPreset] = useState<PresetKey>("default");
 
   const volume3dPresetId = useMemo(() => {
@@ -50,7 +50,7 @@ export default function ViewerPage() {
   const [pickedFilesCount, setPickedFilesCount] = useState<number>(0);
   const toolGroupsCreatedRef = useRef(false);
 
-  // Aktivny viewport pre toolbar cine (pri viac viewportoch).
+  // Active viewport for toolbar cine (when multiple viewports are present).
   const activeViewportElRef = useRef<HTMLDivElement | null>(null);
   const [activeViewportId, setActiveViewportId] = useState<string | null>(null);
 
@@ -73,8 +73,8 @@ export default function ViewerPage() {
     return defaultToolGroups.volumeToolGroup.toolGroupId;
   }, [layoutKey]);
 
-  // Cine chceme pre stack aj MPR, ak je viac nez 1 obrazok.
-  // Pre 3D viewport (VOLUME_3D) to nema zmysel, tak ho vypneme, ked je aktivny.
+  // Enable cine for stack and MPR when there is more than one image.
+  // For 3D viewport (VOLUME_3D), cine does not make sense, so keep it disabled.
   const cineEnabled = imageIds.length > 1 && activeViewportId !== "VOLUME_3D";
   const showCineButtons = imageIds.length > 1;
 
@@ -167,17 +167,17 @@ export default function ViewerPage() {
           />
 
           <label htmlFor="dicom-upload" className={btnClass + " cursor-pointer select-none"}>
-            Nahrať DICOM
+            Upload DICOM
           </label>
 
           <div className="text-xs leading-snug opacity-80">
             <div>
               {pickedFilesCount
-                ? `Vybraté súbory: ${pickedFilesCount}`
-                : "Vyber .dcm alebo .zip (môžeš označiť viac súborov naraz)"}
+                ? `Selected files: ${pickedFilesCount}`
+                : "Select .dcm or .zip (you can select multiple files at once)"}
             </div>
             {!!seriesList.length && (
-              <div className="opacity-70">Nájdené série: {seriesList.length}</div>
+              <div className="opacity-70">Found series: {seriesList.length}</div>
             )}
           </div>
         </div>
@@ -210,7 +210,7 @@ export default function ViewerPage() {
             type="button"
             onClick={() => setLayoutKey("stackMpr")}
             disabled={!imageIds.length || !canMpr}
-            title={!canMpr ? "Pre MPR potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
+            title={!canMpr ? "MPR requires CT or MR with multiple slices and valid IOP/IPP." : ""}
             className={btnClass}
           >
             Stack + MPR
@@ -220,7 +220,7 @@ export default function ViewerPage() {
             type="button"
             onClick={() => setLayoutKey("mpr3")}
             disabled={!imageIds.length || !canMpr}
-            title={!canMpr ? "Pre MPR potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
+            title={!canMpr ? "MPR requires CT or MR with multiple slices and valid IOP/IPP." : ""}
             className={btnClass}
           >
             MPR 3
@@ -230,7 +230,7 @@ export default function ViewerPage() {
             type="button"
             onClick={() => setLayoutKey("mpr2x2")}
             disabled={!imageIds.length || !canMpr}
-            title={!canMpr ? "Pre MPR a 3D potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
+            title={!canMpr ? "MPR and 3D require CT or MR with multiple slices and valid IOP/IPP." : ""}
             className={btnClass}
           >
             MPR 2x2
@@ -240,7 +240,7 @@ export default function ViewerPage() {
             type="button"
             onClick={() => setLayoutKey("mpr3d")}
             disabled={!imageIds.length || !canMpr}
-            title={!canMpr ? "Pre MPR a 3D potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
+            title={!canMpr ? "MPR and 3D require CT or MR with multiple slices and valid IOP/IPP." : ""}
             className={btnClass}
           >
             3D + MPR
@@ -250,7 +250,7 @@ export default function ViewerPage() {
             type="button"
             onClick={() => setLayoutKey("3d")}
             disabled={!imageIds.length || !canMpr}
-            title={!canMpr ? "Pre 3D potrebuješ CT alebo MR s viacerými slice a správnym IOP/IPP." : ""}
+            title={!canMpr ? "3D requires CT or MR with multiple slices and valid IOP/IPP." : ""}
             className={btnClass}
           >
             3D
@@ -260,7 +260,7 @@ export default function ViewerPage() {
 
       {!canMpr && selectedSeries && (
         <div className="px-1 text-xs opacity-80">
-          Táto séria nie je vhodná na volume render. MPR a 3D sa zapína pre CT alebo MR s viacerými slice a validnými IOP/IPP tagmi.
+          This series is not suitable for volume rendering. MPR and 3D are available for CT or MR with multiple slices and valid IOP/IPP tags.
         </div>
       )}
 
@@ -277,7 +277,7 @@ export default function ViewerPage() {
               onViewportActivated={onViewportActivated}
             />
           ) : (
-            <div className={cardClass + " p-6 text-sm opacity-80"}>Vyber DICOM súbory.</div>
+            <div className={cardClass + " p-6 text-sm opacity-80"}>Select DICOM files.</div>
           )}
         </div>
 

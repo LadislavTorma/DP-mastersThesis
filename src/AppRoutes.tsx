@@ -1,12 +1,12 @@
-// React Router komponenty:
-// - Routes/Route definujú routing tabuľku
-// - Navigate slúži na presmerovanie (redirect)
+// React Router components:
+// - Routes/Route define the routing table
+// - Navigate is used for redirects
 import { Routes, Route, Navigate } from "react-router-dom";
 
-// Layout pre aplikáciu (typicky obsahuje Sidebar + Outlet pre obsah)
+// App layout (typically contains Sidebar + Outlet for content)
 import AppLayout from "./AppLayout";
 
-// Stránka/view pre DICOM viewer
+// Page/view for DICOM viewer
 import ViewerPage from "./ViewerPage";
 import AboutPage from "./AboutPage";
 import TestingPage from "./TestingPage";
@@ -19,8 +19,8 @@ import StudentDashboardPage from "./pages/StudentDashboardPage";
 import { RequireAuth, RoleHomeRedirect } from "./auth/RouteGuards";
 
 function Placeholder({ title }: { title: string }) {
-  // Jednoduchý „placeholder“ komponent pre stránky, ktoré ešte nie sú implementované.
-  // Používame ho, aby routing a navigácia fungovali aj počas vývoja.
+  // Simple placeholder component for pages that are not implemented yet.
+  // Keeps routing and navigation working during development.
   return (
     <div className="h-full min-h-0 rounded-2xl border border-white/10 bg-white/[0.04] p-6">
       <div className="text-xl font-semibold">{title}</div>
@@ -30,13 +30,13 @@ function Placeholder({ title }: { title: string }) {
 }
 
 export default function AppRoutes() {
-  // Centrálna definícia všetkých route-ov aplikácie.
-  // Všetky vnorené route-y sú obalené AppLayoutom, aby mali jednotný layout.
+  // Central definition of all app routes.
+  // All nested routes are wrapped in AppLayout to keep a consistent layout.
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
 
-      {/* Route bez path = "layout route"; jeho element sa renderuje vždy a vnútri používa <Outlet /> */}
+      {/* Route without path = "layout route"; its element always renders and uses <Outlet /> inside */}
       <Route
         element={
           <RequireAuth>
@@ -44,18 +44,18 @@ export default function AppRoutes() {
           </RequireAuth>
         }
       >
-        {/* Predvolená domovská URL presmeruje na viewer */}
+        {/* Default home URL redirects to viewer */}
         <Route path="/" element={<RoleHomeRedirect />} />
 
-        {/* Základné stránky */}
+        {/* Main pages */}
         <Route path="/about" element={<AboutPage />} />
         <Route path="/user" element={<StudentDashboardPage />} />
         <Route path="/viewer" element={<ViewerPage />} />
 
-        {/* /education je „sekcia“; po otvorení presmerujeme na default podstránku */}
+        {/* /education is a section; opening it redirects to the default subpage */}
         <Route path="/education" element={<Navigate to="/education/learning" replace />} />
 
-        {/* Podstránky sekcie Education */}
+        {/* Education section subpages */}
         <Route
           path="/education/learning"
           element={<LearningPage />}
@@ -78,7 +78,7 @@ export default function AppRoutes() {
           element={<TestingMprPage />}
         />
 
-        {/* Catch-all: všetko ostatné spadne do "Not found" */}
+        {/* Catch-all: everything else falls back to "Not found" */}
         <Route path="*" element={<Placeholder title="Not found" />} />
       </Route>
     </Routes>

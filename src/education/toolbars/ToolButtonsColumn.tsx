@@ -1,6 +1,7 @@
 import { activateTool, isToolActive } from "../../viewer/DCMviewer/ToolService";
 import type { ToolButton } from "./toolbarPrimitives";
-import { toolbarBtnBase } from "./toolbarPrimitives";
+import { toolbarBtnActive, toolbarBtnBase } from "./toolbarPrimitives";
+import { useActiveToolSync } from "./useActiveToolSync";
 
 export default function ToolButtonsColumn({
   toolGroupId,
@@ -11,6 +12,8 @@ export default function ToolButtonsColumn({
   tools: ToolButton[];
   disabled?: boolean;
 }) {
+  useActiveToolSync(toolGroupId);
+
   return (
     <>
       {tools.map(({ key, label, Icon }) => {
@@ -21,8 +24,7 @@ export default function ToolButtonsColumn({
             type="button"
             title={disabled ? "Start the task to enable tools" : label}
             className={
-              toolbarBtnBase +
-              (active ? " ring-2 ring-white/20 bg-white/[0.10]" : "") +
+              (active ? toolbarBtnActive : toolbarBtnBase) +
               (disabled ? " opacity-40 cursor-not-allowed" : "")
             }
             onClick={() => {

@@ -1,5 +1,5 @@
 // TotalSegmentator "total" task label map (1..117).
-// Zdroj: oficiálny README repozitára TotalSegmentator.
+// Source: official README of the TotalSegmentator repository.
 
 export const TOTALSEG_LABELS: Record<number, string> = {
   1: "spleen",
@@ -121,6 +121,109 @@ export const TOTALSEG_LABELS: Record<number, string> = {
   117: "costal_cartilages",
 };
 
+function toTitleCase(text: string) {
+  return text
+    .split(" ")
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : part))
+    .join(" ");
+}
+
+function toLatinDisplayName(englishKey: string) {
+  if (/^vertebrae_[A-Z]\d+$/i.test(englishKey)) {
+    return englishKey.replace("vertebrae_", "Vertebra ");
+  }
+
+  const ribMatch = /^rib_(left|right)_(\d+)$/i.exec(englishKey);
+  if (ribMatch) {
+    return `Costa ${ribMatch[2]} ${ribMatch[1] === "left" ? "sinistra" : "dextra"}`;
+  }
+
+  const direct: Record<string, string> = {
+    spleen: "Splen",
+    kidney_right: "Ren dexter",
+    kidney_left: "Ren sinister",
+    gallbladder: "Vesica fellea",
+    liver: "Hepar",
+    stomach: "Gaster",
+    pancreas: "Pancreas",
+    adrenal_gland_right: "Glandula suprarenalis dextra",
+    adrenal_gland_left: "Glandula suprarenalis sinistra",
+    lung_upper_lobe_left: "Lobus superior pulmonis sinistri",
+    lung_lower_lobe_left: "Lobus inferior pulmonis sinistri",
+    lung_upper_lobe_right: "Lobus superior pulmonis dextri",
+    lung_middle_lobe_right: "Lobus medius pulmonis dextri",
+    lung_lower_lobe_right: "Lobus inferior pulmonis dextri",
+    esophagus: "Oesophagus",
+    trachea: "Trachea",
+    thyroid_gland: "Glandula thyroidea",
+    small_bowel: "Intestinum tenue",
+    duodenum: "Duodenum",
+    colon: "Colon",
+    urinary_bladder: "Vesica urinaria",
+    prostate: "Prostata",
+    kidney_cyst_left: "Cysta renis sinistri",
+    kidney_cyst_right: "Cysta renis dextri",
+    sacrum: "Os sacrum",
+    heart: "Cor",
+    aorta: "Aorta",
+    pulmonary_vein: "Vena pulmonalis",
+    brachiocephalic_trunk: "Truncus brachiocephalicus",
+    subclavian_artery_right: "Arteria subclavia dextra",
+    subclavian_artery_left: "Arteria subclavia sinistra",
+    common_carotid_artery_right: "Arteria carotis communis dextra",
+    common_carotid_artery_left: "Arteria carotis communis sinistra",
+    brachiocephalic_vein_left: "Vena brachiocephalica sinistra",
+    brachiocephalic_vein_right: "Vena brachiocephalica dextra",
+    atrial_appendage_left: "Auricula atrii sinistri",
+    superior_vena_cava: "Vena cava superior",
+    inferior_vena_cava: "Vena cava inferior",
+    portal_vein_and_splenic_vein: "Vena portae et vena splenica",
+    iliac_artery_left: "Arteria iliaca sinistra",
+    iliac_artery_right: "Arteria iliaca dextra",
+    iliac_vena_left: "Vena iliaca sinistra",
+    iliac_vena_right: "Vena iliaca dextra",
+    humerus_left: "Humerus sinister",
+    humerus_right: "Humerus dexter",
+    scapula_left: "Scapula sinistra",
+    scapula_right: "Scapula dextra",
+    clavicula_left: "Clavicula sinistra",
+    clavicula_right: "Clavicula dextra",
+    femur_left: "Femur sinistrum",
+    femur_right: "Femur dextrum",
+    hip_left: "Coxa sinistra",
+    hip_right: "Coxa dextra",
+    spinal_cord: "Medulla spinalis",
+    gluteus_maximus_left: "Musculus gluteus maximus sinister",
+    gluteus_maximus_right: "Musculus gluteus maximus dexter",
+    gluteus_medius_left: "Musculus gluteus medius sinister",
+    gluteus_medius_right: "Musculus gluteus medius dexter",
+    gluteus_minimus_left: "Musculus gluteus minimus sinister",
+    gluteus_minimus_right: "Musculus gluteus minimus dexter",
+    autochthon_left: "Musculi autochthones sinistri",
+    autochthon_right: "Musculi autochthones dextri",
+    iliopsoas_left: "Musculus iliopsoas sinister",
+    iliopsoas_right: "Musculus iliopsoas dexter",
+    brain: "Encephalon",
+    skull: "Cranium",
+    sternum: "Sternum",
+    costal_cartilages: "Cartilagines costales",
+  };
+
+  const known = direct[englishKey];
+  if (known) return known;
+
+  // Safe fallback for uncommon keys.
+  return toTitleCase(englishKey.replace(/_/g, " "));
+}
+
+export const TOTALSEG_LABELS_LATIN: Record<number, string> = Object.fromEntries(
+  Object.entries(TOTALSEG_LABELS).map(([id, englishKey]) => [Number(id), toLatinDisplayName(englishKey)])
+) as Record<number, string>;
+
 export const TOTALSEG_LABEL_OPTIONS = Object.entries(TOTALSEG_LABELS)
-  .map(([k, v]) => ({ id: Number(k), name: v }))
+  .map(([k, englishKey]) => ({
+    id: Number(k),
+    name: TOTALSEG_LABELS_LATIN[Number(k)] ?? toLatinDisplayName(englishKey),
+    englishName: englishKey,
+  }))
   .sort((a, b) => a.id - b.id);

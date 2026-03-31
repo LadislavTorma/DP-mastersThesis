@@ -56,7 +56,7 @@ export default function SegmentationResultPanel({
     <>
       {refForActive ? null : (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
-          Chyba referencna segmentacia.
+          Reference segmentation is missing.
         </div>
       )}
 
@@ -70,15 +70,15 @@ export default function SegmentationResultPanel({
         {stepResult.message ? <div className="text-sm text-zinc-300">{stepResult.message}</div> : null}
 
         <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
-          <div className="text-sm font-semibold text-zinc-100">Objem</div>
+          <div className="text-sm font-semibold text-zinc-100">Volume</div>
           <div className={volumeOk === null ? "text-zinc-300" : volumeOk ? "text-emerald-200" : "text-red-200"}>
-            <span className="text-zinc-400">Voxely:</span> {typeof candCount === "number" ? candCount : "n/a"}
+            <span className="text-zinc-400">Voxels:</span> {typeof candCount === "number" ? candCount : "n/a"}
           </div>
           <div className="text-zinc-200">
-            <span className="text-zinc-400">Referencia:</span> {typeof refCount === "number" ? refCount : "n/a"}
+            <span className="text-zinc-400">Reference:</span> {typeof refCount === "number" ? refCount : "n/a"}
           </div>
           <div className={volumeOk === null ? "text-zinc-300" : volumeOk ? "text-emerald-200" : "text-red-200"}>
-            <span className="text-zinc-400">Rozdiel:</span> {diffPct !== null ? `${diffPct.toFixed(1)}%` : "n/a"}
+            <span className="text-zinc-400">Difference:</span> {diffPct !== null ? `${diffPct.toFixed(1)}%` : "n/a"}
             <span className="text-zinc-500"> (tol {volumeTolerancePct}%)</span>
           </div>
         </div>
@@ -86,10 +86,10 @@ export default function SegmentationResultPanel({
         <div className="grid gap-2 rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-zinc-200">
           <div className="text-sm font-semibold text-zinc-100">Centroid</div>
           <div>
-            <span className="text-zinc-400">Segmentacia:</span> {formatPoint(resultCandidate?.centroidMm)}
+            <span className="text-zinc-400">Segmentation:</span> {formatPoint(resultCandidate?.centroidMm)}
           </div>
           <div>
-            <span className="text-zinc-400">Referencia:</span> {formatPoint(refForActive?.centroidMm)}
+            <span className="text-zinc-400">Reference:</span> {formatPoint(refForActive?.centroidMm)}
           </div>
           <div className={centroidOk === null ? "text-zinc-300" : centroidOk ? "text-emerald-200" : "text-red-200"}>
             <span className="text-zinc-400">Diff:</span> {centroidDiff !== null ? `${centroidDiff.toFixed(1)} mm` : "n/a"}
@@ -103,7 +103,7 @@ export default function SegmentationResultPanel({
             onClick={onExportPdf}
             className="mt-2 w-full rounded-lg border border-white/10 bg-white/10 px-3 py-2 text-sm text-zinc-100 hover:bg-white/20"
           >
-            Export výsledkov (PDF)
+            Export results (PDF)
           </button>
         ) : null}
       </div>

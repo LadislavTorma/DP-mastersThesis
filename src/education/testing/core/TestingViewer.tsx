@@ -174,7 +174,7 @@ export default function TestingViewer<TCandidate = unknown>({
   if (!imageIds.length) {
     return (
       <div className="h-full flex items-center justify-center text-sm text-zinc-400">
-        Najprv načítaj dataset alebo nahraj vlastné DICOM súbory.
+        First load a dataset or upload your own DICOM files.
       </div>
     );
   }
@@ -190,7 +190,7 @@ export default function TestingViewer<TCandidate = unknown>({
   if (!toolGroupsReady) {
     return (
       <div className="h-full flex items-center justify-center text-sm text-zinc-400">
-        Inicializujem nástroje…
+        Initializing tools...
       </div>
     );
   }

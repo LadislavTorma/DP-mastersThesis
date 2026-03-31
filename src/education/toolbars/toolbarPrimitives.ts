@@ -9,6 +9,10 @@ export type ToolButton = {
 export const toolbarBtnBase =
   "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] active:bg-white/[0.10] transition";
 
+export const toolbarBtnActive =
+  toolbarBtnBase +
+  " bg-white/[0.10] ring-2 ring-emerald-400/40 border-emerald-300/30 shadow-md shadow-black/40";
+
 export const toolbarBtnAction =
   "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.02] text-zinc-200 hover:bg-white/[0.08] active:bg-white/[0.10] transition";
 
