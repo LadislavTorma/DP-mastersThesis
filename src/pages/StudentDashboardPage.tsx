@@ -47,7 +47,7 @@ const surfaceCard = "rounded-2xl border border-white/10 bg-black/20 p-4";
 const labelClass = "text-xs font-medium tracking-wide text-zinc-400";
 
 type PeriodFilter = "7d" | "30d" | "all";
-type TestTypeFilter = "all" | "MPR" | "Measuring" | "Learning";
+type TestTypeFilter = "all" | "MPR" | "Measuring" | "Segmentation";
 
 type TestTypeSummary = {
   type: Exclude<TestTypeFilter, "all">;
@@ -80,8 +80,8 @@ function classifyTestType(attempt: AttemptItem): Exclude<TestTypeFilter, "all"> 
   const raw = `${attempt.test.slug} ${attempt.test.title} ${attempt.test.modality}`.toLowerCase();
   if (raw.includes("mpr")) return "MPR";
   if (raw.includes("measure")) return "Measuring";
-  if (raw.includes("learn")) return "Learning";
-  return "Learning";
+  if (raw.includes("segment")) return "Segmentation";
+  return "Segmentation";
 }
 
 function isSuccessfulAttempt(attempt: AttemptItem) {
@@ -271,7 +271,7 @@ function DashboardFilters({
           <option value="all">All</option>
           <option value="MPR">MPR</option>
           <option value="Measuring">Measuring</option>
-          <option value="Learning">Learning</option>
+          <option value="Segmentation">Segmentation</option>
         </select>
       </label>
     </div>
@@ -392,10 +392,10 @@ function NextStepCard({
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         <Link
-          to="/education/learning"
+          to="/education/testing"
           className="inline-flex items-center justify-center rounded-lg bg-sky-500 px-3 py-2 text-sm font-medium text-white transition hover:bg-sky-400"
         >
-          Start Training
+          Start Testing
         </Link>
         <Link
           to="/education/testing"
@@ -520,7 +520,7 @@ function RecentAttemptsTable({
             <option value="all">All</option>
             <option value="MPR">MPR</option>
             <option value="Measuring">Measuring</option>
-            <option value="Learning">Learning</option>
+            <option value="Segmentation">Segmentation</option>
           </select>
           <button
             type="button"
@@ -686,7 +686,7 @@ export default function StudentDashboardPage() {
     const map: Record<Exclude<TestTypeFilter, "all">, AttemptItem[]> = {
       MPR: [],
       Measuring: [],
-      Learning: [],
+      Segmentation: [],
     };
 
     periodFilteredAttempts.forEach((attempt) => {
@@ -703,10 +703,10 @@ export default function StudentDashboardPage() {
         count: map.Measuring.length,
       },
       {
-        type: "Learning",
-        label: "Learning tasks",
-        attempts: map.Learning,
-        count: map.Learning.length,
+        type: "Segmentation",
+        label: "Segmentation exam",
+        attempts: map.Segmentation,
+        count: map.Segmentation.length,
       },
     ];
 

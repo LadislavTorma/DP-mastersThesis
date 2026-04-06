@@ -56,7 +56,7 @@ import {
 import { captureViewportPngDataUrl } from "./testing/core/viewportCapture";
 import { cardClass, fieldClass } from "../styles/commonClasses";
 import { jsPDF } from "jspdf";
-import { renderMprPdfReport } from "./testing/mpr/mprPdfReport";
+import { renderSegmentationPdfReport, buildSegmentationImprovementHints } from "./testing/segmentation/segmentationPdfReport";
 
 const card = cardClass;
 const field = "w-full " + fieldClass;
@@ -185,12 +185,14 @@ export default function TestingSegmentationPage() {
           )
         : null;
 
-    const volumeOk =
-      diffPct !== null ? diffPct <= activeTask.volumeTolerancePct : null;
-    const centroidOk =
-      centroidDiff !== null
-        ? centroidDiff <= activeTask.centroidToleranceMm
+    const volumeScore =
+      typeof diffPct === "number" ? Math.max(0, 100 - (diffPct / Math.max(activeTask.volumeTolerancePct, 0.001)) * 100) : null;
+    const centroidScore =
+      typeof centroidDiff === "number"
+        ? Math.max(0, 100 - (centroidDiff / Math.max(activeTask.centroidToleranceMm, 0.001)) * 100)
         : null;
+    const scoreValues = [volumeScore, centroidScore].filter((value): value is number => typeof value === "number");
+    const overallScore = scoreValues.length ? scoreValues.reduce((sum, value) => sum + value, 0) / scoreValues.length : null;
 
     const viewportId = (toolset.viewports as any[])[0]?.id;
     const screenshot = viewportId
@@ -201,57 +203,19 @@ export default function TestingSegmentationPage() {
         })
       : null;
 
-    const volumeScore =
-      typeof diffPct === "number" ? Math.max(0, 100 - (diffPct / Math.max(activeTask.volumeTolerancePct, 0.001)) * 100) : null;
-    const centroidScore =
-      typeof centroidDiff === "number"
-        ? Math.max(0, 100 - (centroidDiff / Math.max(activeTask.centroidToleranceMm, 0.001)) * 100)
-        : null;
-    const scoreValues = [volumeScore, centroidScore].filter((value): value is number => typeof value === "number");
-    const overallScore = scoreValues.length ? scoreValues.reduce((sum, value) => sum + value, 0) / scoreValues.length : null;
-
     const formatPoint = (point: [number, number, number] | null | undefined) =>
-      point ? `${point[0].toFixed(2)}, ${point[1].toFixed(2)}, ${point[2].toFixed(2)}` : "n/a";
+      point ? `(${point[0].toFixed(2)}, ${point[1].toFixed(2)}, ${point[2].toFixed(2)})` : "n/a";
 
-    const planeMetrics = [
-      {
-        viewportId: "SEG_VOLUME",
-        label: "Volume match",
-        scorePercent: volumeScore,
-        shiftErrMm: diffPct,
-        angleErrDeg: null,
-        candidateOriginText: `${cand.voxelCount} voxels`,
-        candidateNormalText: "n/a",
-        referenceOriginText: `${ref.voxelCount} voxels`,
-        referenceNormalText: "n/a",
-      },
-      {
-        viewportId: "SEG_CENTROID",
-        label: "Centroid match",
-        scorePercent: centroidScore,
-        shiftErrMm: centroidDiff,
-        angleErrDeg: null,
-        candidateOriginText: formatPoint(cand.centroidMm ?? null),
-        candidateNormalText: "n/a",
-        referenceOriginText: formatPoint(ref.centroidMm ?? null),
-        referenceNormalText: "n/a",
-      },
-    ];
-
-    const improvementHints = [
-      volumeOk === true
-        ? "Volume difference is within the accepted tolerance."
-        : "Reduce the segmented area to better match the reference volume.",
-      centroidOk === true
-        ? "Centroid location is within tolerance."
-        : "Shift segmentation placement towards the reference centroid.",
-      stepResult.passed
-        ? "Current segmentation satisfies grading thresholds."
-        : stepResult.message ?? "Refine both size and position before resubmission.",
-    ];
+    const improvementHints = buildSegmentationImprovementHints({
+      stepPassed: stepResult.passed ?? false,
+      volumeDiffPct: diffPct,
+      volumeTolerancePct: effectiveVolumeTolerancePct,
+      centroidDiffMm: centroidDiff,
+      centroidToleranceMm: effectiveCentroidToleranceMm,
+    });
 
     const doc = new jsPDF({ unit: "pt", format: "a4" });
-    await renderMprPdfReport(doc, {
+    await renderSegmentationPdfReport(doc, {
       title: "Segmentation Test Result",
       subtitle: `${activeCase.title}. ${activeTask.title}`,
       status: stepResult.passed ? "PASS" : "FAIL",
@@ -259,23 +223,12 @@ export default function TestingSegmentationPage() {
       mainProblem: stepResult.passed
         ? "Segmentation is within accepted volume and centroid tolerances."
         : stepResult.message ?? "Segmentation differs from the stored reference.",
-      biggestDeviation:
-        typeof diffPct === "number"
-          ? `Volume diff ${diffPct.toFixed(1)}%`
-          : typeof centroidDiff === "number"
-            ? `Centroid diff ${centroidDiff.toFixed(2)} mm`
-            : "n/a",
-      weakestPlane: volumeScore !== null && centroidScore !== null
-        ? volumeScore <= centroidScore
-          ? "Volume match"
-          : "Centroid match"
-        : "n/a",
-      maxRotationError: centroidDiff,
-      planeMetrics,
+      volumeDiffPct: diffPct,
+      centroidDiffMm: centroidDiff,
       improvementHints,
       comparison: {
-        yourSolutionTitle: "Your solution",
-        referenceSolutionTitle: "Reference solution",
+        yourSolutionTitle: "Your segmentation",
+        referenceSolutionTitle: "Reference segmentation",
         yourCompositeUrl: screenshot ?? undefined,
         referenceCompositeUrl: undefined,
         viewportPairs: [
@@ -291,11 +244,13 @@ export default function TestingSegmentationPage() {
         testId: SEGMENTATION_TEST.testId,
         caseId: activeCase.caseId,
         taskId: activeTask.taskId,
-        viewportId,
         message: stepResult.message,
-        originToleranceMm: activeTask.centroidToleranceMm,
-        normalToleranceDeg: activeTask.volumeTolerancePct,
-        toleranceLabel: `volume +/-${activeTask.volumeTolerancePct}%, centroid +/-${activeTask.centroidToleranceMm} mm`,
+        volumeTolerancePct: effectiveVolumeTolerancePct,
+        centroidToleranceMm: effectiveCentroidToleranceMm,
+        yourVoxelCount: cand.voxelCount,
+        referenceVoxelCount: ref.voxelCount,
+        yourCentroidMm: formatPoint(cand.centroidMm),
+        referenceCentroidMm: formatPoint(ref.centroidMm),
       },
     });
 
